@@ -1,0 +1,14 @@
+[Unit]
+Description=Apply the opted-in Mechrevo CPU Curve Optimizer profile
+After=systemd-modules-load.service
+ConditionFileNotEmpty=/etc/mechrevo-control-center/co-startup
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/grep -Fxq N.1.40MRO57 /sys/class/dmi/id/bios_version
+ExecStart=/usr/libexec/mechrevo-control-center-co apply-at-boot
+TimeoutStartSec=5min
+TimeoutStopSec=4min
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes

@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "base_profile": "custom-runtime-default.json",
+  "base_sha256": "d6736e44bf2bb1244c95a2e1073dab891b1100769a54ef97ad507eff0c936562",
+  "notice": "Every variant is deterministically derived from the same-machine runtime default. A non-default variant changes exactly one OEM control category and is used only by guarded five-second validation leases.",
+  "variants": {
+    "runtime-default": {
+      "description": "本机原厂运行时默认 Custom profile",
+      "control_category": "complete-default-profile",
+      "probe_kind": "same-machine-oem-default",
+      "changes": [],
+      "evidence": [
+        "capture-20260813-080815 Mode4_Profile1.json sha256 a81ac8f4e5089a280f1157616e2cb293f876a2c78b3f1a95bb55772018e420ff",
+        "capture-20260813-080815 M4T1.json sha256 1567ce281b137d45446a23e335722ea17a9dcb901994e94eb44879b8105cb84a"
+      ]
+    },
+    "cpu-spl-76": {
+      "description": "CPU SPL 从原厂默认 75 W 单步调整到 76 W",
+      "control_category": "cpu-spl",
+      "probe_kind": "same-machine-observed-ui-step",
+      "changes": [
+        {"path": ["cpu", "spl_w"], "value": 76}
+      ],
+      "evidence": [
+        "capture-20260812-112645 relative log sequence: CpuAmdSPL 75 -> 76 -> 75",
+        "snapshot 015 Mode4_Profile1.json records AmdSPL=76"
+      ]
+    },
+    "cpu-sppt-84": {
+      "description": "CPU sPPT 从 85 W 独立降低到 84 W",
+      "control_category": "cpu-sppt",
+      "probe_kind": "minimal-independent-endpoint-probe",
+      "changes": [
+        {"path": ["cpu", "sppt_w"], "value": 84}
+      ],
+      "evidence": [
+        "original GCUService.exe Custom CPU transaction and same-machine UI range 10..145 W",
+        "keeps SPL <= sPPT <= fPPT"
+      ]
+    },
+    "cpu-fppt-86": {
+      "description": "CPU fPPT 从 85 W 独立提高到 86 W",
+      "control_category": "cpu-fppt",
+      "probe_kind": "minimal-independent-endpoint-probe",
+      "changes": [
+        {"path": ["cpu", "fppt_w"], "value": 86}
+      ],
+      "evidence": [
+        "original GCUService.exe Custom CPU transaction and same-machine UI range 10..174 W",
+        "keeps SPL <= sPPT <= fPPT"
+      ]
+    },
+    "cpu-tcc-95-on": {
+      "description": "在原厂默认 95 C 目标上独立开启 Tj Max",
+      "control_category": "cpu-tcc",
+      "probe_kind": "same-machine-observed-ui-toggle",
+      "changes": [
+        {"path": ["cpu", "tcc_enabled"], "value": true}
+      ],
+      "evidence": [
+        "capture-20260812-112645 relative log sequence records CpuTccOffsetSwitch 1 then 0",
+        "same-machine Custom status reports Tj Max 95 C and range 75..98 C"
+      ]
+    },
+    "gpu-ctgp-110": {
+      "description": "GPU configurable TGP 从 115 W 独立降低到 110 W",
+      "control_category": "gpu-ctgp-target",
+      "probe_kind": "minimal-independent-endpoint-probe",
+      "changes": [
+        {"path": ["gpu", "ctgp_target_w"], "value": 110}
+      ],
+      "evidence": [
+        "same-machine UI exposes Configurable TGP Target 65..115 W",
+        "original GCUService.exe SetGpuConfigurableTGPTarget(value, DefaultTGP)"
+      ]
+    },
+    "gpu-dynamic-boost-5-on": {
+      "description": "以本机最小值 5 W 独立开启 Dynamic Boost",
+      "control_category": "gpu-dynamic-boost",
+      "probe_kind": "minimal-independent-endpoint-probe",
+      "changes": [
+        {"path": ["gpu", "dynamic_boost_enabled"], "value": true}
+      ],
+      "evidence": [
+        "same-machine UI exposes Dynamic Boost switch and 5..25 W range",
+        "original GCUService.exe ordinary Custom Boost order: TPP=255, max W, enable bit, function-control bit"
+      ]
+    },
+    "fan-switch-300-on": {
+      "description": "以原厂默认 300 ms 独立开启风扇转换灵敏度",
+      "control_category": "fan-switch-speed",
+      "probe_kind": "minimal-independent-endpoint-probe",
+      "changes": [
+        {"path": ["fan", "switch_speed_enabled"], "value": true}
+      ],
+      "evidence": [
+        "same-machine UI screenshot exposes the switch and 300 ms/0.5% value",
+        "original GCUService.exe FanSwitchSpeed transaction encodes 100 ms units"
+      ]
+    },
+    "fan-respective-on": {
+      "description": "独立开启 CPU/GPU 风扇输出",
+      "control_category": "fan-respective-output",
+      "probe_kind": "same-machine-observed-ui-toggle",
+      "changes": [
+        {"path": ["fan", "respective"], "value": true}
+      ],
+      "evidence": [
+        "capture-20260812-112645 records SET_FAN_CONTROL_RESPECTIVE true then false",
+        "M4T1.json records FanControlRespective=true during the test"
+      ]
+    },
+    "fan-cpu-captured": {
+      "description": "重放本机 UI 实际提交的一组 CPU 风扇曲线变体",
+      "control_category": "cpu-fan-curve",
+      "probe_kind": "same-machine-observed-full-curve-request",
+      "changes": [
+        {"path": ["fan", "cpu", 1, "duty_percent"], "value": 31},
+        {"path": ["fan", "cpu", 5, "duty_percent"], "value": 56},
+        {"path": ["fan", "cpu", 10, "duty_percent"], "value": 90},
+        {"path": ["fan", "cpu", 11, "duty_percent"], "value": 90},
+        {"path": ["fan", "cpu", 12, "duty_percent"], "value": 90},
+        {"path": ["fan", "cpu", 13, "duty_percent"], "value": 90},
+        {"path": ["fan", "cpu", 14, "duty_percent"], "value": 90},
+        {"path": ["fan", "cpu", 15, "duty_percent"], "value": 90}
+      ],
+      "evidence": [
+        "capture-20260812-112645 full SET_FAN_SPEED_CURVE_SETTING CPU request with T1=31, T5=56 and T10..T15=90",
+        "snapshot 017 M4T1.json sha256 e6e21f8bb2d77ce870584271dd22b6430f3f278d201996bbb44decd2e37eff99"
+      ]
+    },
+    "fan-gpu-captured": {
+      "description": "重放本机 UI 实际提交的一组 GPU 风扇曲线变体",
+      "control_category": "gpu-fan-curve",
+      "probe_kind": "same-machine-observed-full-curve-request",
+      "changes": [
+        {"path": ["fan", "gpu", 1, "duty_percent"], "value": 28},
+        {"path": ["fan", "gpu", 2, "duty_percent"], "value": 34},
+        {"path": ["fan", "gpu", 10, "duty_percent"], "value": 90},
+        {"path": ["fan", "gpu", 11, "duty_percent"], "value": 90},
+        {"path": ["fan", "gpu", 12, "duty_percent"], "value": 90},
+        {"path": ["fan", "gpu", 13, "duty_percent"], "value": 90},
+        {"path": ["fan", "gpu", 14, "duty_percent"], "value": 90},
+        {"path": ["fan", "gpu", 15, "duty_percent"], "value": 90}
+      ],
+      "evidence": [
+        "capture-20260812-112645 full SET_FAN_SPEED_CURVE_SETTING GPU request with T1=28, T2=34 and T10..T15=90",
+        "snapshot 019 M4T1.json sha256 fb459d60f4f19bead8adfc8aa5a03496674473d6d2bd737db72f768f17e9cd66"
+      ]
+    }
+  }
+}

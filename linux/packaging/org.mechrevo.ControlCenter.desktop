@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mechrevo Control Center
+Comment=Machine status, performance synchronization, and keyboard lighting
+Exec=mechrevo-control-center
+Icon=preferences-system
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupNotify=true
+DBusActivatable=false

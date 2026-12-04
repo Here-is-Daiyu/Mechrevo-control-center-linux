@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -lt 1 ]; then
+    echo "usage: $0 KERNEL_VERSION [DKMS_ASSIGNMENT ...]" >&2
+    exit 2
+fi
+
+kernel_version="$1"
+shift
+for assignment in "$@"; do
+    case "${assignment}" in
+        LLVM=1|LLVM=|KERNELRELEASE="${kernel_version}") ;;
+        *)
+            echo "unsupported DKMS build argument: ${assignment}" >&2
+            exit 2
+            ;;
+    esac
+done
+kernel_build="/lib/modules/${kernel_version}/build"
+kernel_config="${kernel_build}/include/config/auto.conf"
+
+if [ ! -r "${kernel_config}" ]; then
+    echo "target kernel configuration is unavailable: ${kernel_config}" >&2
+    exit 1
+fi
+
+if grep -q '^CONFIG_CC_IS_CLANG=y$' "${kernel_config}"; then
+    exec make KDIR="${kernel_build}" LLVM=1 KBUILD_EXTRA_WARN=1
+fi
+if grep -q '^CONFIG_CC_IS_GCC=y$' "${kernel_config}"; then
+    exec make KDIR="${kernel_build}" LLVM= KBUILD_EXTRA_WARN=1
+fi
+
+echo "target kernel compiler is unknown: ${kernel_config}" >&2
+exit 1

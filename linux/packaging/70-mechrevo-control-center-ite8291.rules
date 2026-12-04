@@ -1,0 +1,12 @@
+# The user-session daemon is the only ITE8291 interface owner.
+SUBSYSTEM=="usb", ATTR{idVendor}=="048d", ATTR{idProduct}=="6004", ATTR{bcdDevice}=="0003", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="048d", ATTR{idProduct}=="6006", ATTR{bcdDevice}=="0003", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="048d", ATTR{idProduct}=="600b", ATTR{bcdDevice}=="0003", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="048d", ATTR{idProduct}=="ce00", ATTR{bcdDevice}=="0003", MODE="0660", TAG+="uaccess"
+
+# Ripple and idle wake/reset observe only the built-in i8042 keyboard. Do not
+# grant this application access to external keyboards, mice or touchpads.
+SUBSYSTEM=="input", KERNEL=="event*", KERNELS=="serio0", ENV{ID_INPUT_KEYBOARD}=="1", MODE="0660", TAG+="uaccess"
+# The dedicated built-in D2 macro is a second, narrowly identified input source.
+# Reading it neither enables the shared AP gate nor grabs events from the desktop.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Mechrevo Screen Rotation Hotkey", ATTRS{phys}=="wmi/ABBC0F72/D2", TAG+="uaccess"

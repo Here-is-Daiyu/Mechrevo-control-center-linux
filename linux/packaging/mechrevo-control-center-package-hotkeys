@@ -1,0 +1,53 @@
+#!/usr/bin/python3
+"""Run named shortcut lifecycle steps as each target user, never as root."""
+import argparse
+import os
+from pathlib import Path
+import pwd
+import subprocess
+
+HELPER = "/usr/libexec/mechrevo-control-center-session-hotkeys"
+STATE = ".local/state/mechrevo-control-center/session-hotkeys.json"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=("configure", "restore"))
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        parser.error("package lifecycle requires root; per-user helper runs unprivileged")
+    failures = []
+    for account in pwd.getpwall():
+        if account.pw_uid == 0 or not account.pw_dir.startswith("/"):
+            continue
+        if args.operation == "configure" and account.pw_uid < 1000:
+            continue  # Do not adapt GDM/greeter or other system-account sessions.
+        runtime = Path("/run/user") / str(account.pw_uid)
+        active_bus = runtime / "bus"
+        if args.operation == "configure" and not active_bus.is_socket():
+            continue  # XDG autostart configures this user on the next GNOME login.
+        if args.operation == "restore" and not (Path(account.pw_dir) / STATE).is_file():
+            continue
+        environment = {"PATH": "/usr/bin", "LANG": "C.UTF-8"}
+        command = ["/usr/bin/runuser", "--user", account.pw_name, "--"]
+        if active_bus.is_socket():
+            command += ["/usr/bin/env", "XDG_RUNTIME_DIR=" + str(runtime),
+                        "DBUS_SESSION_BUS_ADDRESS=unix:path=" + str(active_bus), HELPER, args.operation]
+        else:
+            command += ["/usr/bin/dbus-run-session", "--", HELPER, "restore"]
+        try:
+            result = subprocess.run(command, env=environment, text=True, capture_output=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            failures.append(account.pw_uid)
+            continue
+        if result.returncode:
+            failures.append(account.pw_uid)
+            print("Shortcut cleanup/setup failed for uid", account.pw_uid, result.stdout.strip())
+    if failures:
+        print("Original shortcut records retained for uid(s):", failures)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+
+if [ "$(id -u)" -eq 0 ]; then
+    echo "Run this command from the target desktop user session, not as root." >&2
+    exit 2
+fi
+
+if systemctl --user list-unit-files keyboard-light-backend.service --no-legend 2>/dev/null | grep -q keyboard-light-backend.service; then
+    systemctl --user disable --now keyboard-light-backend.service
+fi
+systemctl --user daemon-reload
+systemctl --user enable --now mechrevo-control-center-keyboard.service
+systemctl --user enable --now mechrevo-control-center-display-color-recovery.service
+/usr/libexec/mechrevo-control-center-session-hotkeys configure
+
+if ! command -v pkexec >/dev/null 2>&1; then
+    echo "pkexec is required to migrate the system service." >&2
+    exit 1
+fi
+if systemctl list-unit-files mechrevo-power-profile-sync.service --no-legend 2>/dev/null | grep -q mechrevo-power-profile-sync.service; then
+    pkexec /usr/bin/systemctl disable --now mechrevo-power-profile-sync.service
+fi
+pkexec /usr/bin/systemctl daemon-reload
+pkexec /usr/bin/systemctl enable --now mechrevo-control-center.service
+
+echo "Unified control-center services are active."

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+export PYTHONPATH=/usr/lib/mechrevo-control-center/gui
+exec /usr/bin/python3 -m mechrevo_cc_gui.hotkey_lifecycle "$@"

@@ -1,0 +1,63 @@
+_project_root="$(cd "${startdir}/../.." && pwd)"
+
+pkgname=mechrevo-control-center
+pkgver="$(<"${_project_root}/VERSION")"
+pkgrel="$(<"${_project_root}/BUILD_NUMBER")"
+pkgdesc="Unified Mechrevo control center, profile synchronization, and ITE8291 keyboard owner"
+arch=('x86_64')
+license=('custom')
+depends=(
+  'acpi_call-dkms'
+  'clang'
+  'colord'
+  'dkms'
+  'gtk4'
+  'libadwaita'
+  'libusb'
+  'lld'
+  'llvm'
+  'power-profiles-daemon'
+  'python'
+  'python-gobject'
+  'systemd'
+)
+makedepends=(
+  'go'
+  'pkgconf'
+)
+optdepends=(
+  'gnome-control-center: Fn+F3 display settings in GNOME'
+  'networkmanager: per-user Wi-Fi switch in the input page'
+  'bluez: per-user Bluetooth switch in the input page'
+  'nvidia-utils: standard NVIDIA monitoring shown in Status'
+)
+provides=('mechrevo-power-profile-sync')
+conflicts=('mechrevo-power-profile-sync')
+replaces=('mechrevo-power-profile-sync')
+install=mechrevo-control-center.install
+# The installed manifest describes exact payload bytes; no post-manifest strip.
+options=('!debug' '!strip')
+
+build() {
+  cd "${_project_root}/linux/keyboardd"
+  GOCACHE="${srcdir}/go-cache" go build \
+    -trimpath -buildvcs=false \
+    -o "${srcdir}/mechrevo-control-center-keyboardd" \
+    ./cmd/mechrevo-control-center-keyboardd
+}
+
+check() {
+  cd "${_project_root}"
+  PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s linux/tests -v
+  PYTHONPATH="linux/gui:linux/userspace" PYTHONDONTWRITEBYTECODE=1 \
+    python -m unittest discover -s linux/gui/tests -p 'test_*.py' -v
+  cd "${_project_root}/linux/keyboardd"
+  GOCACHE="${srcdir}/go-cache" go test ./...
+}
+
+package() {
+  cd "${_project_root}"
+  python linux/install-control-center \
+    --destdir "${pkgdir}" \
+    --keyboard-binary "${srcdir}/mechrevo-control-center-keyboardd"
+}

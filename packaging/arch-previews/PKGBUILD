@@ -1,0 +1,16 @@
+_project_root="$(cd "${startdir}/../.." && pwd)"
+
+pkgname=mechrevo-control-center-previews
+pkgver="$(<"${_project_root}/VERSION")"
+pkgrel="$(<"${_project_root}/BUILD_NUMBER")"
+pkgdesc="Optional five-second hardware preview permissions for Mechrevo Control Center"
+arch=('any')
+license=('custom')
+depends=("mechrevo-control-center=${pkgver}-${pkgrel}" 'polkit')
+conflicts=('mechrevo-control-center-controls')
+options=('!debug')
+
+package() {
+  python "${_project_root}/linux/install-control-center" \
+    --preview-session-only --destdir "${pkgdir}"
+}

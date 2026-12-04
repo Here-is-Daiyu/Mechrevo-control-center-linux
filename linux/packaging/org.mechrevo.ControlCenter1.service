@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.mechrevo.ControlCenter1
+Exec=/usr/libexec/mechrevo-control-center-service
+User=root
+SystemdService=mechrevo-control-center.service

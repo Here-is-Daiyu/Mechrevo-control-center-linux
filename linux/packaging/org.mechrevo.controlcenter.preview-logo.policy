@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Installed only by the explicit preview companion package. -->
+<policyconfig>
+  <vendor>Mechrevo Linux Control Center</vendor>
+  <action id="org.mechrevo.controlcenter.preview-logo">
+    <description>Preview the lid Logo for five seconds and restore it</description>
+    <message>Authentication is required to preview the lid Logo</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

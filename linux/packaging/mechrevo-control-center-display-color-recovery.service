@@ -1,0 +1,33 @@
+[Unit]
+Description=Recover interrupted Mechrevo display-color validation
+Documentation=file:/usr/share/doc/mechrevo-control-center/README.md
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+ConditionPathExists=%S/mechrevo-control-center/display-color-rollback.json
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/gdbus wait --session --timeout=30 org.gnome.Mutter.DisplayConfig
+ExecStart=/usr/lib/mechrevo-control-center/mechrevo-cc recover-display-color-profile --settle-seconds 15
+TimeoutStartSec=60
+StateDirectory=mechrevo-control-center
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=graphical-session.target

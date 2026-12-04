@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""Stage the unified control center into a root or packaging DESTDIR."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parent
+USERSPACE = ROOT / "userspace" / "mechrevo_cc"
+GUI = ROOT / "gui" / "mechrevo_cc_gui"
+KEYBOARDD = ROOT / "keyboardd"
+PACKAGING = ROOT / "packaging"
+CONTROL_CENTER = ROOT.parent
+OEM_COLOR_PROFILES = (
+    CONTROL_CENTER / "assets" / "icc"
+)
+VERSION = (CONTROL_CENTER / "VERSION").read_text(encoding="utf-8").strip()
+BUILD_NUMBER = (
+    CONTROL_CENTER / "BUILD_NUMBER"
+).read_text(encoding="utf-8").strip()
+PACKAGE_RELEASE = f"{VERSION}-{BUILD_NUMBER}"
+
+
+def _copy(source: Path, target: Path, mode: int) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    os.chmod(target, mode)
+
+
+def _copy_template(
+    source: Path,
+    target: Path,
+    replacements: dict[str, str],
+    mode: int,
+) -> None:
+    text = source.read_text(encoding="utf-8")
+    for marker, value in replacements.items():
+        text = text.replace(marker, value)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    os.chmod(target, mode)
+
+
+def _build_keyboard_daemon(output: Path) -> None:
+    environment = dict(os.environ)
+    environment["GOCACHE"] = str(output.parent / "go-cache")
+    subprocess.run(
+        [
+            "go", "build", "-trimpath", "-buildvcs=false",
+            "-o", str(output),
+            "./cmd/mechrevo-control-center-keyboardd",
+        ],
+        cwd=KEYBOARDD,
+        env=environment,
+        check=True,
+    )
+
+
+def install(
+    destdir: Path, *, keyboard_binary: Path | None = None
+) -> list[Path]:
+    if not destdir.is_absolute():
+        raise ValueError("--destdir must be an absolute path")
+    installed: list[Path] = []
+    mappings = (
+        (
+            PACKAGING / "mechrevo-control-center-service",
+            Path("usr/libexec/mechrevo-control-center-service"), 0o755,
+        ),
+        (
+            PACKAGING / "mechrevo-control-center.service",
+            Path("usr/lib/systemd/system/mechrevo-control-center.service"), 0o644,
+        ),
+        (
+            PACKAGING / "mechrevo-control-center.modules-load.conf",
+            Path("usr/lib/modules-load.d/mechrevo-control-center.conf"), 0o644,
+        ),
+        (
+            PACKAGING / "mechrevo-control-center.modprobe.conf",
+            Path("usr/lib/modprobe.d/mechrevo-control-center.conf"), 0o644,
+        ),
+        (
+            PACKAGING / "mechrevo-control-center-keyboard.service",
+            Path("usr/lib/systemd/user/mechrevo-control-center-keyboard.service"), 0o644,
+        ),
+        (
+            PACKAGING / "mechrevo-control-center-display-color-recovery.service",
+            Path(
+                "usr/lib/systemd/user/"
+                "mechrevo-control-center-display-color-recovery.service"
+            ), 0o644,
+        ),
+        (
+            PACKAGING / "org.mechrevo.ControlCenter1.service",
+            Path("usr/share/dbus-1/system-services/org.mechrevo.ControlCenter1.service"), 0o644,
+        ),
+        (
+            PACKAGING / "org.mechrevo.ControlCenter1.conf",
+            Path("usr/share/dbus-1/system.d/org.mechrevo.ControlCenter1.conf"), 0o644,
+        ),
+        (
+            PACKAGING / "70-mechrevo-control-center-ite8291.rules",
+            Path("usr/lib/udev/rules.d/70-mechrevo-control-center-ite8291.rules"), 0o644,
+        ),
+        (
+            PACKAGING / "mechrevo-control-center",
+            Path("usr/bin/mechrevo-control-center"), 0o755,
+        ),
+        (
+            PACKAGING / "activate-control-center",
+            Path("usr/bin/mechrevo-control-center-activate"), 0o755,
+        ),
+        (PACKAGING / "mechrevo-control-center-session-hotkeys",
+         Path("usr/libexec/mechrevo-control-center-session-hotkeys"), 0o755),
+        (PACKAGING / "mechrevo-control-center-package-hotkeys",
+         Path("usr/libexec/mechrevo-control-center-package-hotkeys"), 0o755),
+        (PACKAGING / "mechrevo-control-center-session-hotkeys.desktop",
+         Path("etc/xdg/autostart/mechrevo-control-center-session-hotkeys.desktop"), 0o644),
+        (
+            PACKAGING / "org.mechrevo.ControlCenter.desktop",
+            Path("usr/share/applications/org.mechrevo.ControlCenter.desktop"), 0o644,
+        ),
+        (
+            ROOT / "mechrevo-cc",
+            Path("usr/lib/mechrevo-control-center/mechrevo-cc"), 0o755,
+        ),
+        (
+            CONTROL_CENTER / "README.md",
+            Path("usr/share/doc/mechrevo-control-center/README.md"), 0o644,
+        ),
+        (
+            OEM_COLOR_PROFILES / "Default.icm",
+            Path("usr/share/color/icc/mechrevo-control-center/Default.icm"), 0o644,
+        ),
+        (
+            OEM_COLOR_PROFILES / "sRGB.icm",
+            Path("usr/share/color/icc/mechrevo-control-center/sRGB.icm"), 0o644,
+        ),
+        (
+            CONTROL_CENTER / "LICENSE",
+            Path("usr/share/licenses/mechrevo-control-center/LICENSE"), 0o644,
+        ),
+        (
+            PACKAGING / "gousb-Apache-2.0.txt",
+            Path("usr/share/licenses/mechrevo-control-center/gousb-Apache-2.0.txt"), 0o644,
+        ),
+        (
+            KEYBOARDD / "assets" / "keymap_phys.json",
+            Path("usr/share/mechrevo-control-center/keymap_phys.json"), 0o644,
+        ),
+        (
+            ROOT / "examples" / "custom-runtime-default.json",
+            Path("usr/lib/mechrevo-control-center/examples/custom-runtime-default.json"), 0o644,
+        ),
+        (
+            ROOT / "examples" / "custom-validation-variants.json",
+            Path("usr/lib/mechrevo-control-center/examples/custom-validation-variants.json"), 0o644,
+        ),
+    )
+    for source, relative, mode in mappings:
+        target = destdir / relative
+        _copy(source, target, mode)
+        installed.append(target)
+
+    dkms_root = destdir / f"usr/src/mechrevo-control-center-{PACKAGE_RELEASE}"
+    for source in (
+        ROOT / "kernel" / "dkms-build",
+        ROOT / "kernel" / "Makefile",
+        ROOT / "kernel" / "mechrevo_canglong16x.c",
+        ROOT / "kernel" / "mechrevo_canglong16x_uapi.h",
+        ROOT / "kernel" / "mechrevo_daily_controls.h",
+        ROOT / "kernel" / "mechrevo_daily_performance.h",
+        ROOT / "kernel" / "mechrevo_hotkey_dispatch.h",
+    ):
+        target = dkms_root / source.name
+        _copy(source, target, 0o755 if source.name == "dkms-build" else 0o644)
+        installed.append(target)
+    dkms_config = dkms_root / "dkms.conf"
+    _copy_template(
+        ROOT / "kernel" / "dkms.conf",
+        dkms_config,
+        {"@PACKAGE_RELEASE@": PACKAGE_RELEASE},
+        0o644,
+    )
+    installed.append(dkms_config)
+
+    for source_root, relative_root in (
+        (USERSPACE, Path("usr/lib/mechrevo-control-center/userspace/mechrevo_cc")),
+        (GUI, Path("usr/lib/mechrevo-control-center/gui/mechrevo_cc_gui")),
+    ):
+        for source in sorted(source_root.glob("*.py")):
+            target = destdir / relative_root / source.name
+            _copy(source, target, 0o644)
+            installed.append(target)
+
+    if keyboard_binary is not None:
+        if not keyboard_binary.is_file():
+            raise ValueError(f"keyboard binary does not exist: {keyboard_binary}")
+        binary = keyboard_binary
+        target = destdir / "usr/libexec/mechrevo-control-center-keyboardd"
+        _copy(binary, target, 0o755)
+        installed.append(target)
+    else:
+        with tempfile.TemporaryDirectory(prefix="mechrevo-keyboard-build-") as directory:
+            binary = Path(directory) / "mechrevo-control-center-keyboardd"
+            _build_keyboard_daemon(binary)
+            target = destdir / "usr/libexec/mechrevo-control-center-keyboardd"
+            _copy(binary, target, 0o755)
+            installed.append(target)
+    _manifest(destdir, installed, "mechrevo-control-center")
+    return installed
+
+
+def _manifest(destdir: Path, installed: list[Path], component: str) -> None:
+    target = destdir / f"usr/share/{component}/build-info.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({
+        "schema_version": 1,
+        "component": component,
+        "package_release": PACKAGE_RELEASE,
+        "files": {path.relative_to(destdir).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                  for path in sorted(installed)},
+    }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.chmod(target, 0o644)
+    installed.append(target)
+
+
+def install_previews(destdir: Path) -> list[Path]:
+    """Stage only opt-in permissions; never restart services or change write gates."""
+    if not destdir.is_absolute():
+        raise ValueError("--destdir must be an absolute path")
+    if (destdir / "usr/lib/systemd/system/mechrevo-control-center.service.d/50-daily-controls.conf").exists():
+        raise ValueError("daily controls and previews are mutually exclusive")
+    installed = []
+    mappings = [
+        (PACKAGING / name, f"usr/share/polkit-1/actions/{name}")
+        for name in ("org.mechrevo.controlcenter.preview-logo.policy",
+                     "org.mechrevo.controlcenter.preview-hardware.policy")
+    ] + [
+        (PACKAGING / "short-previews.conf.example",
+         "usr/lib/systemd/system/mechrevo-control-center.service.d/50-short-previews.conf"),
+        (CONTROL_CENTER / "LICENSE", "usr/share/licenses/mechrevo-control-center-previews/LICENSE"),
+    ]
+    for source, relative in mappings:
+        target = destdir / relative
+        _copy(source, target, 0o644)
+        installed.append(target)
+    _manifest(destdir, installed, "mechrevo-control-center-previews")
+    return installed
+
+
+def install_daily_controls(destdir: Path) -> list[Path]:
+    """Stage bounded daily controls; activation requires a separate module/service start."""
+    if not destdir.is_absolute():
+        raise ValueError("--destdir must be an absolute path")
+    if (destdir / "usr/lib/systemd/system/mechrevo-control-center.service.d/50-short-previews.conf").exists():
+        raise ValueError("daily controls and previews are mutually exclusive")
+    installed = []
+    mappings = [
+        (PACKAGING / "org.mechrevo.controlcenter.daily-controls.policy",
+         "usr/share/polkit-1/actions/org.mechrevo.controlcenter.daily-controls.policy"),
+        (PACKAGING / "org.mechrevo.controlcenter.curve-optimizer.policy",
+         "usr/share/polkit-1/actions/org.mechrevo.controlcenter.curve-optimizer.policy"),
+        (PACKAGING / "co-startup", "etc/mechrevo-control-center/co-startup"),
+        (PACKAGING / "mechrevo-control-center-co-boot.service",
+         "usr/lib/systemd/system/mechrevo-control-center-co-boot.service"),
+        (PACKAGING / "50-mechrevo-co-boot.conf",
+         "usr/lib/systemd/system/multi-user.target.d/50-mechrevo-co-boot.conf"),
+        (ROOT / "co/ryzenadj/LICENSE", "usr/share/licenses/mechrevo-control-center-controls/RyzenAdj-LICENSE"),
+        (PACKAGING / "org.mechrevo.controlcenter.mux.policy",
+         "usr/share/polkit-1/actions/org.mechrevo.controlcenter.mux.policy"),
+        (PACKAGING / "mechrevo-control-center-mux-verify.service",
+         "usr/lib/systemd/system/mechrevo-control-center-mux-verify.service"),
+        (PACKAGING / "daily-controls.conf",
+         "usr/lib/systemd/system/mechrevo-control-center.service.d/50-daily-controls.conf"),
+        (PACKAGING / "daily-controls.modprobe.conf",
+         "usr/lib/modprobe.d/mechrevo-control-center-daily.conf"),
+        (CONTROL_CENTER / "LICENSE", "usr/share/licenses/mechrevo-control-center-controls/LICENSE"),
+    ]
+    for source, relative in mappings:
+        target = destdir / relative
+        _copy(source, target, 0o644)
+        installed.append(target)
+    helper = destdir / "usr/libexec/mechrevo-control-center-mux"
+    _copy(PACKAGING / "mechrevo-control-center-mux", helper, 0o755)
+    installed.append(helper)
+    helper = destdir / "usr/libexec/mechrevo-control-center-co"
+    _copy(PACKAGING / helper.name, helper, 0o755)
+    installed.append(helper)
+    with tempfile.TemporaryDirectory(prefix="mechrevo-co-") as directory:
+        subprocess.run(["make", "-s", "-C", str(ROOT / "co"), f"OUT={directory}"], check=True)
+        for source, name in (("read-co", "read-co"), ("ryzenadj-cli", "ryzenadj")):
+            target = destdir / "usr/lib/mechrevo-control-center/co" / name
+            _copy(Path(directory) / source, target, 0o755)
+            installed.append(target)
+    _manifest(destdir, installed, "mechrevo-control-center-controls")
+    return installed
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--destdir", type=Path, default=Path("/"),
+        help="staging root; defaults to the live filesystem root",
+    )
+    companions = parser.add_mutually_exclusive_group()
+    companions.add_argument(
+        "--daily-controls-only", action="store_true",
+        help="stage only the daily Fn/Win/Logo companion; requires a non-root --destdir",
+    )
+    companions.add_argument(
+        "--preview-session-only", action="store_true",
+        help="stage only the optional preview companion package; requires explicit --destdir",
+    )
+    parser.add_argument(
+        "--keyboard-binary", type=Path,
+        help="install a prebuilt keyboard daemon instead of running go build",
+    )
+    arguments = parser.parse_args()
+    if arguments.daily_controls_only:
+        if arguments.destdir.resolve() == Path("/") or arguments.keyboard_binary is not None:
+            parser.error("daily staging requires a non-root --destdir and no --keyboard-binary")
+        installed = install_daily_controls(arguments.destdir)
+    elif arguments.preview_session_only:
+        if arguments.destdir.resolve() == Path("/") or arguments.keyboard_binary is not None:
+            parser.error("preview staging requires a non-root --destdir and no --keyboard-binary")
+        installed = install_previews(arguments.destdir)
+    else:
+        installed = install(arguments.destdir, keyboard_binary=arguments.keyboard_binary)
+    for path in installed:
+        print(path)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+PYTHONPATH=/usr/lib/mechrevo-control-center/userspace${PYTHONPATH:+:$PYTHONPATH}
+export PYTHONPATH
+exec /usr/bin/python3 -m mechrevo_cc.service --bus system --profile-sync

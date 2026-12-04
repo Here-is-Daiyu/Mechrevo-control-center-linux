@@ -1,0 +1,1505 @@
+"""GTK4/libadwaita control center with a Chinese user interface."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+import threading
+
+import gi
+
+gi.require_version("Adw", "1")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+
+from .dbus_adapter import DbusReadonlyAdapter
+from .keyboard_light import RIPPLE_HIGH_BRIGHTNESS, KeyboardLightClient, KeyboardLightError
+from .input_sync import InputStateSync
+from .touchpad import TouchpadControl, MODES as TOUCHPAD_MODES
+from .session_controls import SessionRadios
+from .session_page import SessionControlsGroup
+from .hotkey_lifecycle import ManagedHotkeys
+from .hotkey_page import NativeHotkeysGroup
+from .ui_preferences import UiPreferences
+from .preview_client import PreviewClient
+from .daily_client import DailyClient
+from .preview_page import PreviewPage
+from .daily_page import add_daily_control
+from .diagnostics_page import DiagnosticsPage
+from .mode_effect import ModeEffectObserver
+from .mux_page import MuxGroup
+from .curve_optimizer_page import CurveOptimizerGroup
+from .model import (
+    AsyncCommandLifecycle,
+    CompositeStatusAdapter,
+    PollingModel,
+    ReadonlyStatusAdapter,
+    StatusProvider,
+    capability_view,
+    collect_default_status,
+    input_capability_rows,
+)
+from .ui_text import (
+    FIRMWARE_COLORS,
+    FIRMWARE_DIRECTIONS,
+    FIRMWARE_EFFECTS,
+    INPUT_GROUPS,
+    LIGHTING_IDLE_TIMERS,
+    RIPPLE_PALETTE,
+    capability_subtitle_zh,
+    capability_detail_zh,
+    feature_title,
+    reason_text,
+    status_text,
+    telemetry_source_text,
+    value_text,
+)
+
+
+APP_ID = "org.mechrevo.ControlCenter"
+
+NAVIGATION = (
+    ("控制中心", (("overview", "概览", "computer-symbolic"),)),
+    ("设备", (
+        ("performance", "性能调校", "applications-system-symbolic"),
+        ("graphics", "显卡与显示", "video-display-symbolic"),
+        ("lighting", "灯光", "display-brightness-symbolic"),
+        ("input", "设备与快捷键", "input-keyboard-symbolic"),
+        ("power", "电池与电源", "battery-symbolic"),
+    )),
+    ("工具", (("diagnostics", "诊断与测试", "utilities-terminal-symbolic"),)),
+)
+
+KEYBOARD_STATUS_ROWS = (
+    ("service", "键盘灯服务"),
+    ("device", "键盘设备"),
+    ("mode", "当前控制模式"),
+    ("effect", "当前灯效"),
+    ("firmware", "固件版本"),
+    ("authority", "状态来源"),
+    ("idle", "灯光休眠"),
+)
+
+
+def _mapping(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _label(
+    text: str,
+    *,
+    css: str | None = None,
+    width: int = 42,
+) -> Gtk.Label:
+    label = Gtk.Label(label=text)
+    label.set_xalign(0)
+    label.set_wrap(True)
+    label.set_max_width_chars(width)
+    label.set_selectable(False)
+    if css:
+        label.add_css_class(css)
+    return label
+
+
+def _value_label(text: str = "暂无数据") -> Gtk.Label:
+    label = _label(text, css="dim-label", width=32)
+    label.set_xalign(1)
+    label.set_wrap(False)
+    label.set_width_chars(10)
+    label.set_ellipsize(Pango.EllipsizeMode.END)
+    label.set_tooltip_text(text)
+    return label
+
+
+def _icon_button(icon: str, tooltip: str) -> Gtk.Button:
+    button = Gtk.Button.new_from_icon_name(icon)
+    button.set_tooltip_text(tooltip)
+    button.set_valign(Gtk.Align.CENTER)
+    return button
+
+
+def _command_button(label: str, icon: str) -> Gtk.Button:
+    button = Gtk.Button()
+    content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    content.append(Gtk.Image.new_from_icon_name(icon))
+    text = _label(label, width=18)
+    text.set_wrap(False)
+    content.append(text)
+    button.set_child(content)
+    button.set_valign(Gtk.Align.CENTER)
+    return button
+
+
+def _dropdown(options: tuple[tuple[str, str], ...], selected: int = 0) -> Gtk.DropDown:
+    control = Gtk.DropDown.new(
+        Gtk.StringList.new([label for label, _value in options]), None
+    )
+    control.set_selected(selected)
+    control.set_size_request(190, -1)
+    return control
+
+
+def _disabled_dropdown(labels: tuple[str, ...]) -> Gtk.DropDown:
+    options = (("尚未开放", "unavailable"),) + tuple(
+        (label, label) for label in labels
+    )
+    control = _dropdown(options)
+    control.set_sensitive(False)
+    control.add_css_class("unaccepted-control")
+    return control
+
+
+def _scale(lower: float, upper: float, step: float, value: float) -> Gtk.Scale:
+    control = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lower, upper, step)
+    control.set_value(value)
+    control.set_draw_value(True)
+    control.set_value_pos(Gtk.PositionType.RIGHT)
+    control.set_size_request(230, -1)
+    return control
+
+
+def _set_color(control: Gtk.ColorButton, rgb: tuple[int, int, int]) -> None:
+    color = Gdk.RGBA()
+    color.red = rgb[0] / 255
+    color.green = rgb[1] / 255
+    color.blue = rgb[2] / 255
+    color.alpha = 1
+    control.set_rgba(color)
+
+
+def _color_button(rgb: tuple[int, int, int], tooltip: str) -> Gtk.ColorButton:
+    control = Gtk.ColorButton()
+    _set_color(control, rgb)
+    control.set_tooltip_text(tooltip)
+    control.set_size_request(36, 32)
+    return control
+
+
+def _reserved_color(rgb: tuple[int, int, int], tooltip: str) -> Gtk.ColorButton:
+    control = _color_button(rgb, tooltip)
+    control.set_sensitive(False)
+    control.add_css_class("unaccepted-control")
+    return control
+
+
+def _set_dropdown_value(
+    control: Gtk.DropDown,
+    options: tuple[tuple[str, str], ...],
+    value: object,
+) -> None:
+    target = str(value or "").casefold()
+    for index, (_label_text, internal) in enumerate(options):
+        if internal.casefold() == target:
+            control.set_selected(index)
+            return
+
+
+def _dropdown_value(
+    control: Gtk.DropDown,
+    options: tuple[tuple[str, str], ...],
+) -> str:
+    selected = control.get_selected()
+    if 0 <= selected < len(options):
+        return options[selected][1]
+    return options[0][1]
+
+
+class OverviewPage(Adw.PreferencesPage):
+    def __init__(self, model: PollingModel) -> None:
+        super().__init__(title="概览", icon_name="computer-symbolic")
+        self._model = model
+        self._rows: dict[str, Adw.ActionRow] = {}
+        self._values: dict[str, Gtk.Label] = {}
+
+        service_group = Adw.PreferencesGroup(
+            title="连接状态"
+        )
+        self._add_row(service_group, "dbus", "只读 D-Bus")
+        self._add_row(service_group, "cache", "状态刷新")
+        self._add_row(service_group, "backend", "OEM 控制模块")
+
+        machine_group = Adw.PreferencesGroup(title="当前机器")
+        self._add_row(machine_group, "machine", "机器匹配")
+        self._add_row(machine_group, "profile", "Linux 性能配置")
+        self._add_row(machine_group, "mux", "显卡输出模式")
+        self._add_row(machine_group, "keyboard", "键盘灯")
+
+        telemetry_group = Adw.PreferencesGroup(title="温度与风扇")
+        self._add_row(telemetry_group, "cpu", "处理器温度")
+        self._add_row(telemetry_group, "gpu", "显卡温度")
+        self._add_row(telemetry_group, "fan_cpu", "处理器风扇")
+        self._add_row(telemetry_group, "fan_gpu", "显卡风扇")
+
+        self.add(service_group)
+        self.add(machine_group)
+        self.add(telemetry_group)
+        model.connect(self._update)
+        self._update(model.summary)
+
+    def _add_row(self, group: Adw.PreferencesGroup, key: str, title: str) -> None:
+        row = Adw.ActionRow(title=title, activatable=False)
+        value = _value_label()
+        row.add_suffix(value)
+        group.add(row)
+        self._rows[key] = row
+        self._values[key] = value
+
+    def _set(
+        self,
+        key: str,
+        value: str,
+        subtitle: str | None = None,
+        style: str | None = None,
+    ) -> None:
+        label = self._values[key]
+        label.set_label(value)
+        label.set_tooltip_text(value)
+        for css in ("success", "warning", "error"):
+            label.remove_css_class(css)
+        if style:
+            label.add_css_class(style)
+        self._rows[key].set_subtitle((subtitle or "") if key == "cache" else "")
+        self._rows[key].set_tooltip_text(subtitle or value)
+
+    def _update(self, summary: object) -> None:
+        data = summary
+        payload = self._model.payload
+        self._set(
+            "dbus",
+            "在线" if data.dbus_available else "离线恢复",
+            "Status / Plan / Preflight，仅提供只读状态"
+            if data.dbus_available else reason_text(data.dbus_reason),
+            "success" if data.dbus_available else "warning",
+        )
+        if data.cache_enabled:
+            cache_state = (
+                "数据已过期" if data.cache_stale
+                else "正在刷新" if data.cache_refreshing else "正常"
+            )
+            cache_detail = f"第 {data.cache_generation} 代 · {data.cache_age} 前更新"
+        else:
+            cache_state = "本地恢复"
+            cache_detail = "在界面线程外直接读取只读状态"
+        if data.status_error != "None":
+            cache_detail += f" · 上次错误：{reason_text(data.status_error)}"
+        self._set(
+            "cache",
+            cache_state,
+            cache_detail,
+            "warning" if data.cache_stale or data.status_error != "None" else None,
+        )
+        self._set(
+            "backend",
+            "已加载" if data.backend_available else "未加载",
+            "OEM 只读回读可用"
+            if data.backend_available else "标准 Linux 状态仍可查看；OEM 控制项保持禁用",
+            "success" if data.backend_available else "warning",
+        )
+        self._set(
+            "machine",
+            "已确认" if data.machine_ok else "不匹配",
+            "DMI 与 BIOS 匹配支持读取的机型"
+            if data.machine_ok else "机器型号或 BIOS 未通过精确匹配",
+            "success" if data.machine_ok else "error",
+        )
+
+        standard = _mapping(payload.get("standard_linux"))
+        profile = _mapping(standard.get("power_profile"))
+        profile_name = str(profile.get("stdout") or "").strip()
+        profile_names = {
+            "balanced": "平衡", "performance": "性能", "power-saver": "节能"
+        }
+        sync = _mapping(payload.get("physical_key_profile_sync"))
+        sync_error = _mapping(sync.get("last_error"))
+        if sync.get("follow_hardware") is False:
+            sync_detail = "已关闭硬件档位跟随；系统电源方案可手动选择"
+            sync_style = None
+        elif sync_error:
+            sync_detail = "实体键同步错误：" + str(
+                sync_error.get("message") or "未知错误"
+            )
+            sync_style = "warning"
+        elif sync.get("running") and not sync.get("baseline_established"):
+            sync_detail = "正在读取初始档位；此阶段不会切换 GNOME 模式"
+            sync_style = None
+        elif sync.get("pending_transition"):
+            sync_detail = (
+                f"候选模式 {sync.get('candidate_oem_mode') or '未知'}："
+                f"{sync.get('candidate_samples') or 0}/"
+                f"{sync.get('required_stable_samples') or 0} 个连续样本；尚未切换"
+            )
+            sync_style = None
+        elif sync.get("running") and sync.get("baseline_established"):
+            sync_detail = "检测到实体档位变化时同步；当前档位不变时保留手动选择"
+            sync_style = "success"
+        else:
+            sync_detail = "性能键同步未运行"
+            sync_style = "warning"
+        self._set(
+            "profile",
+            profile_names.get(profile_name, "暂无数据"),
+            sync_detail,
+            sync_style,
+        )
+        firmware = _mapping(payload.get("oem_firmware"))
+        mux = _mapping(firmware.get("mux"))
+        mux_names = {"dgpu": "独显直连", "hybrid": "混合输出"}
+        mux_mode = str(mux.get("mode") or "")
+        self._set(
+            "mux",
+            mux_names.get(mux_mode, "暂无数据"),
+            "来自 UEFI 固件变量；实际输出路线在重启后确认",
+        )
+        keyboard = _mapping(payload.get("keyboard_light"))
+        if keyboard.get("connected"):
+            keyboard_value = "已连接"
+            keyboard_detail = (
+                "按键涟漪" if keyboard.get("mode") == "custom"
+                else value_text(keyboard.get("effect"))
+            )
+            keyboard_style = "success"
+        elif keyboard.get("available"):
+            keyboard_value = "设备不可用"
+            keyboard_detail = reason_text(keyboard.get("reason"))
+            keyboard_style = "warning"
+        else:
+            keyboard_value = "服务未连接"
+            keyboard_detail = reason_text(keyboard.get("reason"))
+            keyboard_style = "warning"
+        self._set("keyboard", keyboard_value, keyboard_detail, keyboard_style)
+
+        self._set(
+            "cpu",
+            f"{data.temperature_cpu} °C"
+            if data.temperature_cpu != "Unavailable" else "暂无数据",
+            telemetry_source_text(data.temperature_cpu_source),
+        )
+        self._set(
+            "gpu",
+            f"{data.temperature_gpu} °C"
+            if data.temperature_gpu != "Unavailable" else "暂无数据",
+            telemetry_source_text(data.temperature_gpu_source),
+        )
+        self._set(
+            "fan_cpu",
+            f"{data.fan_cpu} RPM"
+            if data.fan_cpu != "Unavailable" else "暂无数据",
+            telemetry_source_text(data.fan_cpu_source),
+        )
+        self._set(
+            "fan_gpu",
+            f"{data.fan_gpu} RPM"
+            if data.fan_gpu != "Unavailable" else "暂无数据",
+            telemetry_source_text(data.fan_gpu_source),
+        )
+
+
+class CapabilityPage(Adw.PreferencesPage):
+    """Show categorized read-only capabilities without write actions."""
+
+    def __init__(
+        self,
+        model: PollingModel,
+        title: str,
+        icon_name: str,
+    ) -> None:
+        super().__init__(title=title, icon_name=icon_name)
+        self._model = model
+        self._rows: dict[str, Adw.ActionRow] = {}
+        self._values: dict[str, Gtk.Label] = {}
+        model.connect(lambda _summary: self._update())
+
+    def add_section(self, title, features, *, description=None):
+        group = Adw.PreferencesGroup(title=title)
+        if description:
+            group.set_description(description)
+        for key in features:
+            row = Adw.ActionRow(title=feature_title(key), use_markup=False)
+            value = _value_label("等待状态")
+            row.add_suffix(value)
+            group.add(row)
+            self._rows[key] = row
+            self._values[key] = value
+        self.add(group)
+        self._update()
+
+    def _update(self) -> None:
+        for feature_key, row in self._rows.items():
+            view = capability_view(self._model.payload, feature_key, row.get_title())
+            state = status_text(view.status)
+            self._values[feature_key].set_label(state)
+            self._values[feature_key].set_tooltip_text(state)
+            row.set_subtitle(capability_subtitle_zh(view))
+            row.set_tooltip_text(capability_detail_zh(view))
+
+
+class PerformanceTelemetryGroup(Adw.PreferencesGroup):
+    def __init__(self, model: PollingModel) -> None:
+        super().__init__(title="当前硬件读数")
+        self._model = model
+        self._cpu = Adw.ActionRow(title="处理器", use_markup=False)
+        self._gpu = Adw.ActionRow(title="显卡", use_markup=False)
+        self.add(self._cpu)
+        self.add(self._gpu)
+        model.connect(self._update)
+        self._update(model.summary)
+
+    def _update(self, summary) -> None:
+        standard = _mapping(self._model.payload.get("standard_linux"))
+        gpu = _mapping(_mapping(standard.get("thermal")).get("gpu"))
+        power = gpu.get("power_draw_w") if gpu.get("source") == "nvidia-smi" else None
+        passive = _mapping(standard.get("nvidia")).get("skipped")
+        self.set_description("上次读数 · 当前数据已过期" if summary.cache_stale else
+                             "按需用独显时，后台不主动查询其功耗。" if passive else
+                             "随状态刷新；显卡功耗来自 NVIDIA 驱动。")
+
+        def readings(temperature, fan):
+            return [f"{temperature} °C" if temperature != "Unavailable" else "温度暂无数据",
+                    f"{fan} RPM" if fan != "Unavailable" else "风扇暂无数据"]
+
+        cpu_readings = readings(summary.temperature_cpu, summary.fan_cpu)
+        package_power = standard.get("cpu_package_power_w")
+        if type(package_power) in (int, float) and 0 <= package_power < float("inf"):
+            cpu_readings.append(f"封装平均功耗 {package_power:g} W")
+        else:
+            cpu_readings.append("封装功耗暂无数据")
+        self._cpu.set_subtitle(" · ".join(cpu_readings))
+        gpu_readings = readings(summary.temperature_gpu, summary.fan_gpu)
+        if type(power) in (float, int) and 0 <= power < float("inf"):
+            gpu_readings.append(f"{power:g} W")
+        else:
+            gpu_readings.append("功耗暂无数据")
+        self._gpu.set_subtitle(" · ".join(gpu_readings))
+
+
+class BatteryStatusGroup(Adw.PreferencesGroup):
+    def __init__(self, model):
+        super().__init__(title="电池")
+        self._model = model
+        self._supply = Adw.ActionRow(title="当前供电", use_markup=False)
+        self.add(self._supply)
+        self._row = Adw.ActionRow(title="当前电量", use_markup=False)
+        self.add(self._row)
+        self._health = Adw.ActionRow(title="满充容量与循环", use_markup=False)
+        self.add(self._health)
+        self._threshold = Adw.ActionRow(title="系统充电阈值", use_markup=False)
+        self._threshold.set_tooltip_text("只读显示 Linux 报告的阈值；读到数值不等于已验证停充。")
+        self.add(self._threshold)
+        model.connect(lambda _summary: self._update())
+        self._update()
+
+    def _update(self):
+        standard = _mapping(self._model.payload.get("standard_linux"))
+        battery = _mapping(standard.get("battery"))
+        batteries = battery.get("batteries") or []
+        supplies = [_mapping(source).get("online") for source in battery.get("power_sources") or []]
+        if "1" in supplies:
+            supply = "已接外部电源"
+        elif supplies and all(state == "0" for state in supplies):
+            supply = "未接外部电源"
+        else:
+            supply = "未读到供电状态"
+        names = {"Charging": "正在充电", "Discharging": "正在放电", "Full": "已充满",
+                 "Not charging": "未充电", "Unknown": "状态未知"}
+        text = []
+        health = []
+        thresholds = []
+
+        def number(value):
+            value = str(value)
+            return int(value) if len(value) <= 18 and value.isascii() and value.isdecimal() else None
+
+        for item in batteries:
+            if not isinstance(item, Mapping) or item.get("present") == "0":
+                continue
+            level = number(item.get("capacity_percent"))
+            state = str(item.get("status") or "Unknown")
+            text.append(f"{level}% · {names.get(state, state)}" if level is not None and level <= 100
+                        else names.get(state, state))
+            details = []
+            for unit in ("energy", "charge"):
+                full = number(item.get(f"{unit}_full"))
+                design = number(item.get(f"{unit}_full_design"))
+                if full and design:
+                    details.append(f"设计容量的 {100 * full / design:.0f}%")
+                    break
+            cycles = number(item.get("cycle_count"))
+            if cycles is not None:
+                details.append(f"{cycles} 次循环")
+            if details:
+                health.append(f"{item.get('name') or '电池'}：" + " · ".join(details))
+            values = []
+            for side, label in (("start", "开始"), ("end", "停止")):
+                value = number(item.get(f"charge_control_{side}_threshold"))
+                if value is not None and value <= 100:
+                    values.append(f"{label} {value}%")
+            if values:
+                thresholds.append(f"{item.get('name') or '电池'}：" + " · ".join(values))
+        self._supply.set_subtitle(supply)
+        self._row.set_subtitle("；".join(text) or "未读取")
+        self._health.set_subtitle("；".join(health) or "电池未提供满充容量或循环数据")
+        self._threshold.set_subtitle("；".join(thresholds) or "未读到系统阈值")
+
+
+class PerformancePage(CapabilityPage):
+    def __init__(self, model, daily):
+        super().__init__(model, "性能调校", "applications-system-symbolic")
+        controls = Adw.PreferencesGroup(title="运行与散热")
+        for operation in ("fixed-mode", "fan-boost"):
+            add_daily_control(daily, controls, operation)
+        self.add(controls)
+        mapping = Adw.PreferencesGroup(title="硬件档位跟随",
+            description="从下次切档起同步 Linux 电源方案。")
+        for operation in ("profile-follow", "custom-profile-map"):
+            add_daily_control(daily, mapping, operation)
+        self.add(mapping)
+        self.add(PerformanceTelemetryGroup(model))
+        self.add(CurveOptimizerGroup(model))
+
+        submodes = Adw.PreferencesGroup(title="狂暴子模式", description="本机尚未开放切换。")
+        for title in ("高能狂暴", "静音狂暴"):
+            submodes.add(Adw.ActionRow(title=title, activatable=False))
+        self.add(submodes)
+
+        self.add_section("系统电源策略", ("software_performance_profile",))
+        self.add_section("自定义模式参数", ("custom_cpu_power", "custom_gpu_ctgp_dynamic_boost", "custom_fan_curve"),
+            description="固件接收功耗命令后可能清零。实际读数见上方。")
+        self.add_section("风扇维护", ("restore_default_fan",),
+            description="恢复默认风扇策略目前仅提供诊断里的短时预览。")
+
+
+def _desktop_panel(panel, title, subtitle):
+    program = GLib.find_program_in_path("gnome-control-center")
+    group = Adw.PreferencesGroup(title="桌面设置")
+    row = Adw.ActionRow(title=title, subtitle=subtitle if program else "未安装 GNOME 设置", use_markup=False)
+    button = Gtk.Button(label="打开", valign=Gtk.Align.CENTER, sensitive=bool(program))
+
+    def finished(process, result):
+        try:
+            process.wait_check_finish(result)
+        except GLib.Error:
+            row.set_subtitle("无法打开 GNOME 设置，请从桌面菜单打开。")
+
+    def launch(_button):
+        if not program:
+            return
+        try:
+            Gio.Subprocess.new([program, panel], Gio.SubprocessFlags.NONE).wait_check_async(None, finished)
+            row.set_subtitle(subtitle)
+        except GLib.Error:
+            row.set_subtitle("无法打开 GNOME 设置，请从桌面菜单打开。")
+
+    button.connect("clicked", launch)
+    row.add_suffix(button)
+    group.add(row)
+    return group
+
+
+class GraphicsPage(CapabilityPage):
+    def __init__(self, model, window):
+        super().__init__(model, "显卡与显示", "video-display-symbolic")
+        self.add(MuxGroup(model, window))
+        self.add(_desktop_panel("display", "显示器设置", "刷新率、缩放与显示器排列由 GNOME 管理。"))
+        self.add_section("屏幕色彩", ("display_color_calibration",))
+        self.add_section("显卡节能", ("nvidia_runtime_pm", "igpu_eco"),
+                         description="混合输出下，Linux 可让空闲独显休眠，需要时自动唤醒。")
+        self.add_section("显卡调校", ("nvidia_clock_offsets", "turbo_gpu_oc"))
+
+
+class PowerPage(CapabilityPage):
+    def __init__(self, model, daily):
+        super().__init__(model, "电池与电源", "battery-symbolic")
+        self.add(BatteryStatusGroup(model))
+        self.add_section("电池养护", ("battery_three_modes",),
+                         description="可查看养护档位，暂不支持设置充电上限。")
+        controls = Adw.PreferencesGroup(title="关机与来电")
+        for operation in ("shutdown-usb", "ac-recovery"):
+            add_daily_control(daily, controls, operation)
+        self.add(controls)
+        self.add(_desktop_panel("power", "系统电源设置", "屏幕节能与空闲策略由 GNOME 管理。"))
+        self.add_section("睡眠兼容性", ("deep_sleep",))
+
+
+class LightingPage(Adw.PreferencesPage):
+    """Expose verified keyboard lighting and keep other lighting slots disabled."""
+
+    def __init__(
+        self,
+        model: PollingModel,
+        keyboard_control: KeyboardLightClient | None = None,
+        preferences=None,
+    ) -> None:
+        super().__init__(title="灯光", icon_name="lightbulb-symbolic")
+        self._model = model
+        self._keyboard_control = keyboard_control
+        self._preferences = preferences
+        self._mode_observer = ModeEffectObserver()
+        self._command_lifecycle = AsyncCommandLifecycle()
+        self._firmware_initialized = False
+        self._ripple_initialized = False
+
+        self._status_group = Adw.PreferencesGroup(title="键盘灯状态")
+        self._status_values: dict[str, Gtk.Label] = {}
+        for key, title in KEYBOARD_STATUS_ROWS:
+            row = Adw.ActionRow(title=title, activatable=False)
+            value = _value_label()
+            row.add_suffix(value)
+            self._status_group.add(row)
+            self._status_values[key] = value
+        self._command_row = Adw.ActionRow(
+            title="最近一次键盘灯操作",
+            subtitle="本次会话尚未操作",
+            activatable=False,
+        )
+        self._status_group.add(self._command_row)
+
+        self._firmware_group = Adw.PreferencesGroup(title="固件灯效")
+        self._effect = _dropdown(FIRMWARE_EFFECTS, selected=1)
+        self._effect.set_name("firmware-effect-dropdown")
+        self._color = _dropdown(FIRMWARE_COLORS, selected=5)
+        self._direction = _dropdown(FIRMWARE_DIRECTIONS, selected=2)
+        self._firmware_speed = _scale(0, 10, 1, 4)
+        self._firmware_brightness = _scale(0, 50, 1, 25)
+        self._reactive = Gtk.Switch(valign=Gtk.Align.CENTER)
+        self._firmware_apply = _command_button("应用固件灯效", "object-select-symbolic")
+        self._firmware_apply.set_name("firmware-effect-button")
+        self._add_control_row(self._firmware_group, "灯效", self._effect)
+        self._firmware_options = Adw.ExpanderRow(title="更多灯效选项")
+        self._firmware_group.add(self._firmware_options)
+        self._add_control_row(self._firmware_options, "颜色", self._color)
+        self._add_control_row(self._firmware_options, "方向", self._direction)
+        self._add_control_row(self._firmware_options, "速度", self._firmware_speed)
+        self._add_control_row(self._firmware_group, "亮度", self._firmware_brightness)
+        self._add_control_row(self._firmware_options, "按键响应", self._reactive)
+        self._add_control_row(self._firmware_group, "固件设置", self._firmware_apply)
+        self._firmware_apply.connect("clicked", self._on_firmware_apply)
+
+        self._mode_effect_switch = Gtk.Switch(valign=Gtk.Align.CENTER,
+            active=bool(preferences and preferences.values.get("mode_effects")),
+            sensitive=preferences is not None and preferences.error is None)
+        self._mode_effect_switch.set_name("mode-effect-switch")
+        self._mode_effect_row = Adw.ActionRow(title="性能键切换灯效", subtitle="办公绿 · 均衡蓝 · 狂暴红")
+        self._mode_effect_row.set_tooltip_text("应用运行期间，实体模式变化播放一次双环扩散，随后恢复原灯效；关灯时不点亮。")
+        self._mode_effect_row.add_suffix(self._mode_effect_switch)
+        self._mode_effect_switch.connect("state-set", self._set_mode_effects)
+        self._firmware_group.add(self._mode_effect_row)
+
+        self._ripple_group = Adw.PreferencesGroup(title="按键涟漪")
+        self._ripple_state = Adw.ActionRow(title="涟漪状态", activatable=False)
+        self._ripple_state_value = _value_label("未启用")
+        self._ripple_state.add_suffix(self._ripple_state_value)
+        self._ripple_group.add(self._ripple_state)
+        self._ripple_speed = _scale(50, 80, 1, 50)
+        self._ripple_brightness = _scale(0, 50, 1, 25)
+        self._ripple_high = Gtk.ToggleButton(label=f"高亮 {RIPPLE_HIGH_BRIGHTNESS}", valign=Gtk.Align.CENTER)
+        self._ripple_high.set_name("ripple-high-brightness")
+        self._ripple_high.connect("toggled", lambda button: self._ripple_brightness.set_sensitive(
+            button.get_sensitive() and not button.get_active()))
+        brightness_controls = Gtk.Box(spacing=8)
+        brightness_controls.append(self._ripple_brightness)
+        brightness_controls.append(self._ripple_high)
+        self._add_control_row(self._ripple_group, "亮度", brightness_controls, "普通档 0–50，或使用 Fn 的最高亮度档。")
+        ripple_options = Adw.ExpanderRow(title="涟漪配色与速度")
+        self._ripple_group.add(ripple_options)
+        self._add_control_row(ripple_options, "帧间隔", self._ripple_speed, "50–80 毫秒")
+        palette_row = Adw.ActionRow(
+            title="九色轮换色板", subtitle="颜色按每次按键依次轮换", activatable=False
+        )
+        palette_box = Gtk.Box(spacing=5, valign=Gtk.Align.CENTER)
+        self._ripple_colors: list[Gtk.ColorButton] = []
+        for index, rgb in enumerate(RIPPLE_PALETTE, start=1):
+            color = _color_button(rgb, f"涟漪颜色 {index}")
+            palette_box.append(color)
+            self._ripple_colors.append(color)
+        palette_row.add_suffix(palette_box)
+        ripple_options.add_row(palette_row)
+        self._ripple_apply = _command_button("启用按键涟漪", "media-playback-start-symbolic")
+        self._ripple_apply.set_name("custom-ripple-button")
+        self._add_control_row(self._ripple_group, "涟漪设置", self._ripple_apply)
+        self._ripple_apply.connect("clicked", self._on_ripple_apply)
+
+        more_lighting = Adw.ExpanderRow(title="更多键盘灯选项", subtitle="待验证或暂未支持")
+        self._idle_row = Adw.ActionRow(
+            title="键盘灯休眠时间",
+            subtitle="待验证自动熄灯与唤醒",
+            activatable=False,
+        )
+        self._idle_control = _disabled_dropdown(tuple(
+            label for label, _seconds in LIGHTING_IDLE_TIMERS
+        ))
+        self._idle_control.set_name("idle-timer-dropdown")
+        self._idle_row.add_suffix(self._idle_control)
+        more_lighting.add_row(self._idle_row)
+        gaming_row = Adw.ActionRow(
+            title="Gaming 四色槽",
+            subtitle="Gaming 固件灯效可在上方选择；四色自定义待支持",
+            activatable=False,
+        )
+        gaming_box = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        for index, rgb in enumerate(
+            ((255, 0, 0), (255, 123, 0), (255, 183, 0), (0, 255, 0)), start=1
+        ):
+            gaming_box.append(_reserved_color(rgb, f"Gaming 颜色槽 {index}"))
+        gaming_row.add_suffix(gaming_box)
+        more_lighting.add_row(gaming_row)
+
+        self._logo_group = Adw.PreferencesGroup(
+            title="A 面 Logo 灯"
+        )
+
+        self.add(self._logo_group)
+        details = Adw.PreferencesGroup()
+        details_row = Adw.ExpanderRow(title="键盘灯状态")
+        details_row.add_row(self._status_group)
+        details.add(details_row)
+        self.add(details)
+        self.add(self._firmware_group)
+        self.add(self._ripple_group)
+        extras = Adw.PreferencesGroup()
+        extras.add(more_lighting)
+        self.add(extras)
+        model.connect(lambda _summary: self._update())
+        self._update()
+
+    @staticmethod
+    def _add_control_row(
+        group: Adw.PreferencesGroup,
+        title: str,
+        control: Gtk.Widget,
+        subtitle: str | None = None,
+    ) -> None:
+        row = Adw.ActionRow(title=title, subtitle=subtitle or "", activatable=False)
+        row.add_suffix(control)
+        if isinstance(group, Adw.ExpanderRow):
+            group.add_row(row)
+        else:
+            group.add(row)
+
+    def _keyboard_status(self) -> Mapping[str, object]:
+        return _mapping(self._model.payload.get("keyboard_light"))
+
+    def _keyboard_ready(
+        self, status: Mapping[str, object] | None = None
+    ) -> bool:
+        if self._keyboard_control is None:
+            return False
+        status = status or self._keyboard_status()
+        return bool(
+            status.get("available") and status.get("connected")
+            and status.get("writable") and status.get("hid_effect_readback")
+            and status.get("state_authority") in (
+                "hid-get-effect-0x88", "software-ripple+hid-user-mode-0x88",
+                "hid-get-effect-0x88-off-marker",
+            )
+            and not _mapping(status.get("idle_timer")).get("sleeping")
+        )
+
+    def _update(
+        self,
+        status_override: Mapping[str, object] | None = None,
+        *,
+        force_controls: bool = False,
+    ) -> None:
+        status = status_override or self._keyboard_status()
+        if self._preferences is not None and self._keyboard_control is not None:
+            mode = self._mode_observer.observe(self._model.payload,
+                enabled=self._preferences.values.get("mode_effects", False))
+            if mode and self._command_lifecycle.can_begin:
+                self._submit("mode-effect", {"mode": mode})
+        available = bool(status.get("available"))
+        connected = bool(status.get("connected"))
+        mode = str(status.get("mode") or "")
+        idle = _mapping(status.get("idle_timer"))
+        builtin_input = idle.get("input_scope") == "builtin-keyboard"
+        sleeping = bool(idle.get("sleeping"))
+        self._status_values["service"].set_label("在线" if available else "未连接")
+        self._status_values["device"].set_label("已连接" if connected else "不可用")
+        self._status_values["mode"].set_label(
+            ("休眠（等待内置键盘唤醒）" if builtin_input else "休眠（输入来源待更新）")
+            if sleeping
+            else "按键涟漪"
+            if mode == "custom"
+            else "涟漪已暂停"
+            if mode == "custom-paused"
+            else "固件灯效"
+            if mode == "firmware"
+            else "暂无数据"
+        )
+        effect_names = {value: label for label, value in FIRMWARE_EFFECTS}
+        effect = str(status.get("effect") or "")
+        self._status_values["effect"].set_label(
+            "已熄灭"
+            if sleeping
+            else "软件逐键涟漪"
+            if mode == "custom"
+            else effect_names.get(effect, value_text(effect))
+        )
+        self._status_values["firmware"].set_label(value_text(status.get("fw_version")))
+        authority_names = {
+            "hid-get-effect-0x88": "固件 HID 0x88 回读",
+            "software-ripple+hid-user-mode-0x88": "软件涟漪 + HID 用户模式回读",
+            "hid-get-effect-0x88-off-marker": "HID 0x88 休眠标记回读",
+            "unavailable": "不可用",
+        }
+        authority = str(status.get("state_authority") or "unavailable")
+        self._status_values["authority"].set_label(authority_names.get(authority, authority))
+        reason = reason_text(status.get("reason"))
+        self._status_group.set_description(
+            reason if reason != "无"
+            else ""
+        )
+
+        seconds = idle.get("configured_seconds")
+        idle_index = next(
+            (
+                index
+                for index, (_label, option) in enumerate(LIGHTING_IDLE_TIMERS)
+                if option == seconds
+            ),
+            len(LIGHTING_IDLE_TIMERS) - 1,
+        )
+        self._idle_control.set_selected(idle_index)
+        monitoring = bool(idle.get("input_monitoring")) and builtin_input
+        idle_error = reason_text(idle.get("last_error"))
+        if seconds == 0:
+            idle_label = "已关闭"
+        elif isinstance(seconds, int) and monitoring:
+            idle_label = f"{seconds} 秒 · {'已熄灭' if sleeping else '计时中'}"
+        elif isinstance(seconds, int):
+            idle_label = f"{seconds} 秒 · 输入监视不可用"
+        else:
+            idle_label = "暂无数据"
+        self._status_values["idle"].set_label(idle_label)
+        self._idle_row.set_subtitle(
+            f"内置键盘监视：{'可用' if monitoring else '不可用'}"
+            f"（{idle.get('input_device_count', 0)} 个设备）；"
+            f"当前：{'休眠' if sleeping else '唤醒'}；"
+            f"错误：{idle_error}。10 秒实机验收前不可修改"
+        )
+
+        transient = bool(_mapping(status.get("mode_effect")).get("active"))
+        if not transient and mode == "firmware" and (
+            force_controls or not self._firmware_initialized
+        ):
+            _set_dropdown_value(self._effect, FIRMWARE_EFFECTS, status.get("effect"))
+            _set_dropdown_value(self._color, FIRMWARE_COLORS, status.get("color"))
+            _set_dropdown_value(self._direction, FIRMWARE_DIRECTIONS, status.get("direction"))
+            if isinstance(status.get("speed"), int):
+                self._firmware_speed.set_value(int(status["speed"]))
+            if isinstance(status.get("brightness"), int):
+                self._firmware_brightness.set_value(int(status["brightness"]))
+            self._reactive.set_active(bool(status.get("reactive")))
+            self._firmware_initialized = True
+
+        custom = _mapping(status.get("custom_ripple"))
+        if not transient and mode == "custom" and custom and (
+            force_controls or not self._ripple_initialized
+        ):
+            speed = custom.get("speed")
+            if isinstance(speed, (int, float)) and not isinstance(speed, bool):
+                self._ripple_speed.set_value(max(50, min(80, float(speed) * 1000)))
+            brightness = custom.get("brightness")
+            if isinstance(brightness, int):
+                self._ripple_high.set_active(brightness == RIPPLE_HIGH_BRIGHTNESS)
+                if 0 <= brightness <= 50:
+                    self._ripple_brightness.set_value(brightness)
+            colors = custom.get("colors")
+            if isinstance(colors, list) and colors:
+                for control, rgb in zip(self._ripple_colors, colors, strict=False):
+                    if isinstance(rgb, list) and len(rgb) == 3 and all(isinstance(channel, int) for channel in rgb):
+                        _set_color(control, (rgb[0], rgb[1], rgb[2]))
+            self._ripple_initialized = True
+
+        current_brightness = status.get("brightness")
+        ripple_state = "未启用"
+        if mode == "custom" and connected:
+            ripple_state = f"运行中 · {current_brightness}" if isinstance(current_brightness, int) else "运行中"
+        self._ripple_state_value.set_label(ripple_state)
+        self._ripple_state_value.set_tooltip_text(ripple_state)
+        ripple_content = self._ripple_apply.get_child()
+        if isinstance(ripple_content, Gtk.Box):
+            ripple_label = ripple_content.get_last_child()
+            if isinstance(ripple_label, Gtk.Label):
+                ripple_label.set_label("更新按键涟漪" if mode == "custom" else "启用按键涟漪")
+        ready = self._keyboard_ready(status) and self._command_lifecycle.can_begin
+        terminal_error = self._command_lifecycle.terminal_error
+        if terminal_error:
+            self._command_row.set_subtitle(f"失败：{reason_text(terminal_error)}")
+        elif _mapping(status.get("mode_effect")).get("last_error"):
+            self._command_row.set_subtitle("模式灯效恢复失败：" + reason_text(status["mode_effect"]["last_error"]))
+        for control in (
+            self._effect, self._color, self._direction,
+            self._firmware_speed, self._firmware_brightness, self._reactive,
+            self._firmware_apply, self._ripple_speed, self._ripple_high,
+            self._ripple_apply,
+            *self._ripple_colors,
+        ):
+            control.set_sensitive(ready)
+        self._ripple_brightness.set_sensitive(ready and not self._ripple_high.get_active())
+
+    def _on_firmware_apply(self, _button: Gtk.Button) -> None:
+        self._submit("firmware", {
+            "name": _dropdown_value(self._effect, FIRMWARE_EFFECTS),
+            "speed": int(round(self._firmware_speed.get_value())),
+            "brightness": int(round(self._firmware_brightness.get_value())),
+            "color": _dropdown_value(self._color, FIRMWARE_COLORS),
+            "direction": _dropdown_value(self._direction, FIRMWARE_DIRECTIONS),
+            "reactive": self._reactive.get_active(),
+        })
+
+    def _set_mode_effects(self, control, enabled):
+        if self._preferences is None:
+            return True
+        try:
+            self._preferences.set("mode_effects", bool(enabled))
+        except Exception as error:
+            self._mode_effect_row.set_subtitle("保存失败：" + str(error))
+            return True
+        return False
+
+    def _on_ripple_apply(self, _button: Gtk.Button) -> None:
+        colors: list[list[int]] = []
+        for control in self._ripple_colors:
+            color = control.get_rgba()
+            colors.append([
+                int(round(color.red * 255)), int(round(color.green * 255)), int(round(color.blue * 255))
+            ])
+        self._submit("ripple", {
+            "speed": self._ripple_speed.get_value() / 1000,
+            "brightness": RIPPLE_HIGH_BRIGHTNESS if self._ripple_high.get_active() else
+            int(round(self._ripple_brightness.get_value())),
+            "color": colors[0], "colors": colors,
+        })
+
+    def _submit(self, operation: str, argument: Mapping[str, object]) -> None:
+        if not self._keyboard_ready():
+            return
+        # Automatic overlays require a known live effect. Explicit full-effect
+        # commands remain available to recover an anomalous raw read-back.
+        if operation == "mode-effect":
+            status = self._keyboard_status()
+            if status.get("mode") not in ("firmware", "custom") or not isinstance(status.get("brightness"), int):
+                return
+        client = self._keyboard_control
+        if client is None:
+            return
+        command_token = self._command_lifecycle.begin()
+        if command_token is None:
+            return
+        self._command_row.set_subtitle("正在执行并等待 HID 回读")
+        self._update()
+
+        def worker() -> None:
+            if not self._command_lifecycle.begin_execution(command_token):
+                return
+            error: str | None = None
+            outcome_unknown = False
+            status: Mapping[str, object] | None = None
+            try:
+                if operation == "firmware":
+                    status = client.set_firmware_effect(  # type: ignore[arg-type]
+                        **argument
+                    )
+                elif operation == "mode-effect":
+                    status = client.play_mode_effect(**argument)
+                else:
+                    status = client.set_custom_ripple(  # type: ignore[arg-type]
+                        **argument
+                    )
+            except Exception as command_error:
+                error = str(command_error)
+                outcome_unknown = (
+                    command_error.outcome_unknown
+                    if isinstance(command_error, KeyboardLightError)
+                    else True
+                )
+            try:
+                source = GLib.idle_add(
+                    finish, error, status, outcome_unknown
+                )
+            except Exception:
+                self._command_lifecycle.fail_closed(
+                    command_token,
+                    "命令可能已执行，但界面终态投递失败；"
+                    "为避免重复写入，本次会话已停用键盘灯命令",
+                )
+            else:
+                if source == 0:
+                    self._command_lifecycle.fail_closed(
+                        command_token,
+                        "命令可能已执行，但界面拒绝终态回调；"
+                        "为避免重复写入，本次会话已停用键盘灯命令",
+                    )
+
+        def finish(
+            error: str | None,
+            status: Mapping[str, object] | None,
+            outcome_unknown: bool,
+        ) -> bool:
+            if error and outcome_unknown:
+                terminal_reason = (
+                    f"命令终态无法确认：{error}；"
+                    "为避免重复写入，本次会话已停用键盘灯命令"
+                )
+                if not self._command_lifecycle.fail_closed(
+                    command_token, terminal_reason
+                ):
+                    return False
+                terminal_text = f"失败：{reason_text(terminal_reason)}"
+            elif not self._command_lifecycle.complete(command_token):
+                return False
+            elif error:
+                terminal_text = f"失败：{reason_text(error)}"
+            else:
+                command_warning = str(_mapping(status).get("reason") or "").strip()
+                terminal_text = (
+                    "部分完成：已写入并通过 HID 回读；"
+                    f"{reason_text(command_warning)}"
+                    if command_warning
+                    else "已写入，并通过 HID 回读确认"
+                )
+            self._command_row.set_subtitle(terminal_text)
+            if not error:
+                self._firmware_initialized = False
+                self._ripple_initialized = False
+                if status is not None:
+                    # The command response is the daemon's normalized HID
+                    # read-back. Publish it into the model so an older global
+                    # Status collection cannot overwrite the successful click.
+                    self._model.publish_keyboard_status(status)
+                    self._update(status, force_controls=True)
+            else:
+                self._update()
+            self._model.refresh_async(GLib.idle_add, queue_if_busy=True)
+            return False
+
+        try:
+            thread = threading.Thread(
+                target=worker, name="mechrevo-keyboard-command", daemon=True
+            )
+            thread.start()
+        except Exception as start_error:
+            if self._command_lifecycle.complete(command_token):
+                self._command_row.set_subtitle(
+                    f"失败：无法启动后台命令：{reason_text(str(start_error))}"
+                )
+                self._update()
+
+    def close_background_work(self) -> None:
+        """Make every outstanding command completion a terminal no-op."""
+
+        self._command_lifecycle.close()
+
+
+class InputPage(Adw.PreferencesPage):
+    def __init__(self, model: PollingModel, *, notify=None, touchpad=None, radios=None,
+                 preferences=None, desktop_notify=None, daily_controller=None,
+                 hotkeys=None) -> None:
+        super().__init__(title="设备与快捷键", icon_name="input-keyboard-symbolic")
+        self._model = model
+        if daily_controller is not None:
+            group = Adw.PreferencesGroup(title="键盘控制")
+            for operation in ("win-lock", "fn-mode"):
+                add_daily_control(daily_controller, group, operation)
+            self.add(group)
+            camera = Adw.PreferencesGroup(title="摄像头隐私")
+            add_daily_control(daily_controller, camera, "webcam")
+            self.add(camera)
+        self._sync = InputStateSync()
+        self._notify = notify or (lambda text: None)
+        self._native_hotkeys = NativeHotkeysGroup(hotkeys, self._notify) if hotkeys is not None else None
+        if self._native_hotkeys is not None:
+            self.add(self._native_hotkeys)
+        self._preferences = preferences
+        self._preferences_updating = False
+        self._desktop_notify = desktop_notify or (lambda text: None)
+        self._session_radios = SessionControlsGroup(radios) if radios is not None else None
+        self._touchpad = touchpad
+        self._touchpad_current = None
+        self._touchpad_dirty = False
+        self._touchpad_conflict = False
+        self._touchpad_error = None
+        self._touchpad_updating = False
+        self._touchpad_unsubscribe = None
+        self._closed = False
+        self._rows: dict[str, Adw.ActionRow] = {}
+        self._state_labels: dict[str, Gtk.Label] = {}
+        if self._session_radios is not None:
+            self.add(self._session_radios)
+        if preferences is not None:
+            group = Adw.PreferencesGroup(title="Fn / Win 状态提示",
+                description="应用运行期间")
+            self._notification_switches = {}
+            for key, title in (("state_notifications", "窗口内提示"), ("desktop_notifications", "桌面通知")):
+                row = Adw.ActionRow(title=title, subtitle=preferences.error or "")
+                control = Gtk.Switch(active=preferences.values[key], sensitive=preferences.error is None,
+                                     valign=Gtk.Align.CENTER)
+                control.set_name("session-preference-" + key)
+                control.connect("state-set", self._set_notification_preference, key, row)
+                row.add_suffix(control)
+                self._notification_switches[key] = control
+                group.add(row)
+            self.add(group)
+        if touchpad is not None:
+            group = Adw.PreferencesGroup(title="当前会话触控板",
+                description="GNOME 输入策略")
+            self._touchpad_choice = Adw.ComboRow(title="待应用策略", model=Gtk.StringList.new(
+                ["启用", "禁用", "连接外接鼠标时禁用"]))
+            group.add(self._touchpad_choice)
+            self._touchpad_status = Adw.ActionRow(title="会话策略状态", activatable=False)
+            self._touchpad_apply = Gtk.Button(label="应用策略", valign=Gtk.Align.CENTER)
+            self._touchpad_apply.connect("clicked", self._apply_touchpad)
+            self._touchpad_status.add_suffix(self._touchpad_apply)
+            self._touchpad_reset = Gtk.Button(label="使用当前策略", valign=Gtk.Align.CENTER)
+            self._touchpad_reset.connect("clicked", self._reset_touchpad)
+            self._touchpad_status.add_suffix(self._touchpad_reset)
+            group.add(self._touchpad_status)
+            self.add(group)
+            self._touchpad_choice.connect("notify::selected", self._select_touchpad)
+            self._touchpad_unsubscribe = touchpad.subscribe(self._refresh_touchpad)
+        for group_title, feature_keys in INPUT_GROUPS:
+            group = Adw.PreferencesGroup(title=group_title)
+            for key in feature_keys:
+                if radios is not None and key in ("system_wifi_radio", "system_bluetooth_radio"):
+                    continue
+                row = Adw.ActionRow(title=feature_title(key), use_markup=False)
+                if key == "input_screen_rotation_hotkey":
+                    state = _label("正在读取…", css="dim-label", width=24)
+                    state.set_xalign(1)
+                    state.set_name("screen-rotation-production-state")
+                else:
+                    state = _value_label()
+                row.add_suffix(state)
+                group.add(row)
+                self._rows[key] = row
+                self._state_labels[key] = state
+            self.add(group)
+        model.connect(lambda _summary: self._update())
+        self._update()
+
+    def _update(self) -> None:
+        if self._closed:
+            return
+        payload = self._model.payload
+        cache = _mapping(payload.get("status_cache"))
+        views = input_capability_rows(payload)
+        watched = {"input_windows_key_lock", "input_fn_key_lock"}
+        values = {cap.feature_key: view.active for cap, view in views if cap.feature_key in watched}
+        cached = cache.get("enabled") is True
+        changes = self._sync.observe(values, source=payload.get("status_source"),
+            generation=cache.get("generation") if cached else id(payload),
+            fresh=not cache.get("stale", False) and not cache.get("last_error") and not payload.get("status_error"))
+        for key, enabled in changes:
+            text = feature_title(key) + ("：已开启" if enabled else "：已关闭")
+            if self._preferences is None or self._preferences.values["state_notifications"]:
+                self._notify(text)
+            if self._preferences is not None and self._preferences.values["desktop_notifications"]:
+                self._desktop_notify(text)
+        for capability, view in views:
+            feature_key = capability.feature_key
+            if feature_key not in self._rows:
+                continue
+            row = self._rows[feature_key]
+            row.set_subtitle(capability_subtitle_zh(view))
+            row.set_tooltip_text(capability_detail_zh(view))
+            text = value_text(view.value) if feature_key == "input_screen_rotation_hotkey" else status_text(view.status)
+            self._state_labels[feature_key].set_label(text)
+            self._state_labels[feature_key].set_tooltip_text(text)
+        if self._touchpad is not None:
+            self._refresh_touchpad(self._touchpad.status())
+
+    def _refresh_touchpad(self, state):
+        if self._closed:
+            return
+        previous = self._touchpad_current
+        changed = previous is not None and state != previous
+        if changed:
+            self._touchpad_error = None
+        mode = state.get("mode")
+        if mode in TOUCHPAD_MODES:
+            if not self._touchpad_dirty:
+                self._touchpad_updating = True
+                self._touchpad_choice.set_selected(TOUCHPAD_MODES.index(mode))
+                self._touchpad_updating = False
+            self._touchpad_dirty = TOUCHPAD_MODES[self._touchpad_choice.get_selected()] != mode
+            if changed and previous.get("mode") != mode and self._touchpad_dirty:
+                self._touchpad_conflict = True
+            if not self._touchpad_dirty:
+                self._touchpad_conflict = False
+        self._touchpad_current = dict(state)
+        self._render_touchpad()
+
+    def _render_touchpad(self):
+        state = self._touchpad_current or {}
+        labels = dict(zip(TOUCHPAD_MODES, ("启用", "禁用", "连接外接鼠标时禁用")))
+        writable = bool(state.get("writable")) and not self._closed
+        self._touchpad_choice.set_sensitive(writable)
+        self._touchpad_apply.set_sensitive(writable and self._touchpad_dirty)
+        self._touchpad_reset.set_sensitive(bool(state.get("available")) and self._touchpad_dirty and not self._closed)
+        text = ("当前策略：" + labels[state["mode"]] + "；实际输入效果待观察"
+                if state.get("available") else state.get("reason") or "无法读取策略")
+        if state.get("available") and not state.get("writable"):
+            text += "；当前会话不允许修改"
+        if self._touchpad_conflict:
+            text += "；系统策略已被外部修改，保留你的待应用选择"
+        elif self._touchpad_dirty:
+            text += "；选择尚未应用"
+        if self._touchpad_error:
+            text += "；应用失败：" + self._touchpad_error
+        self._touchpad_status.set_subtitle(text)
+
+    def _select_touchpad(self, *_args):
+        if self._touchpad_updating or self._closed:
+            return
+        self._touchpad_dirty = (TOUCHPAD_MODES[self._touchpad_choice.get_selected()]
+                                != (self._touchpad_current or {}).get("mode"))
+        self._touchpad_error = None
+        if not self._touchpad_dirty:
+            self._touchpad_conflict = False
+        self._render_touchpad()
+
+    def _reset_touchpad(self, _button):
+        if self._closed:
+            return
+        self._touchpad_dirty = self._touchpad_conflict = False
+        self._touchpad_error = None
+        self._refresh_touchpad(self._touchpad.status())
+
+    def _apply_touchpad(self, _button):
+        if not self._touchpad_apply.get_sensitive() or self._closed:
+            return
+        self._touchpad_error = None
+        try:
+            self._touchpad.apply(TOUCHPAD_MODES[self._touchpad_choice.get_selected()])
+            self._notify("触控板会话策略已更新")
+        except Exception as error:
+            self._refresh_touchpad(self._touchpad.status())
+            self._touchpad_error = str(error)
+        self._refresh_touchpad(self._touchpad.status())
+
+    def close_background_work(self):
+        self._closed = True
+        if self._native_hotkeys is not None:
+            self._native_hotkeys.close()
+        if self._session_radios is not None:
+            self._session_radios.close()
+        if self._touchpad_unsubscribe is not None:
+            self._touchpad_unsubscribe()
+            self._touchpad_unsubscribe = None
+        if self._touchpad is not None:
+            self._render_touchpad()
+
+    def _set_notification_preference(self, control, enabled, key, row):
+        if self._closed or self._preferences_updating:
+            return True
+        try:
+            self._preferences.set(key, enabled)
+        except Exception as error:
+            row.set_subtitle("保存失败：" + str(error))
+        else:
+            row.set_subtitle("已保存；应用重新启动后继续使用")
+        self._preferences_updating = True
+        confirmed = self._preferences.values[key]
+        control.set_state(confirmed)
+        control.set_active(confirmed)
+        self._preferences_updating = False
+        return True
+
+
+class MainWindow(Adw.ApplicationWindow):
+    def __init__(
+        self,
+        application: Adw.Application,
+        model: PollingModel,
+        keyboard_control: KeyboardLightClient | None = None,
+        preview_client=None,
+        touchpad_control=None,
+        session_radios=None,
+        preferences=None,
+        daily_client=None,
+        native_hotkeys=None,
+    ) -> None:
+        super().__init__(application=application, title="机械革命控制中心")
+        self.set_default_size(1080, 760)
+        self.set_size_request(760, 560)
+        self._model = model
+        self._toast_overlay = Adw.ToastOverlay()
+        self._stack = Gtk.Stack(vexpand=True, hexpand=True)
+        self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self._window_title = Adw.WindowTitle.new("概览", "机械革命控制中心")
+
+        lighting_page = LightingPage(model, keyboard_control, preferences)
+        preview_page = PreviewPage(preview_client, on_back=self._return_to_diagnostics)
+        daily_page = PreviewPage(daily_client, persistent=True)
+        input_page = InputPage(model, notify=lambda text: self._toast_overlay.add_toast(Adw.Toast.new(text)),
+                               touchpad=touchpad_control, radios=session_radios, preferences=preferences,
+                               desktop_notify=application.notify_input_state if application is not None else None,
+                               daily_controller=daily_page, hotkeys=native_hotkeys)
+        self._daily_controller = daily_page
+        self._background_pages = (lighting_page, preview_page, daily_page, input_page)
+        for operation in ("logo", "logo-on-lock"):
+            add_daily_control(daily_page, lighting_page._logo_group, operation)
+        pages = {
+            "overview": OverviewPage(model),
+            "performance": PerformancePage(model, daily_page),
+            "graphics": GraphicsPage(model, self),
+            "lighting": lighting_page,
+            "input": input_page,
+            "power": PowerPage(model, daily_page),
+            "diagnostics": DiagnosticsPage(model, self._copy_diagnostics, daily_page, preview_page, self._open_previews),
+        }
+        self._stack.add_titled(preview_page, "previews", "短时硬件预览")
+        for _section, entries in NAVIGATION:
+            for name, title, _icon in entries:
+                self._stack.add_titled(pages[name], name, title)
+
+        self._sidebar = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        self._sidebar.set_size_request(210, -1)
+        self._sidebar.add_css_class("navigation-sidebar")
+        self._navigation_rows: list[Gtk.ListBoxRow] = []
+        for section, entries in NAVIGATION:
+            heading = Gtk.ListBoxRow(selectable=False, activatable=False)
+            heading_label = _label(section, css="heading", width=18)
+            heading_label.set_margin_top(14)
+            heading_label.set_margin_bottom(6)
+            heading_label.set_margin_start(14)
+            heading.set_child(heading_label)
+            self._sidebar.append(heading)
+            for name, title, icon in entries:
+                row = Gtk.ListBoxRow()
+                content = Gtk.Box(spacing=10)
+                content.set_margin_top(8)
+                content.set_margin_bottom(8)
+                content.set_margin_start(12)
+                content.set_margin_end(12)
+                content.append(Gtk.Image.new_from_icon_name(icon))
+                content.append(_label(title, width=18))
+                row.set_child(content)
+                row.set_name(name)
+                self._sidebar.append(row)
+                self._navigation_rows.append(row)
+        self._sidebar.connect("row-selected", self._on_row_selected)
+        self._sidebar.select_row(self._navigation_rows[0])
+        sidebar_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        sidebar_scroll.set_child(self._sidebar)
+
+        split = Adw.NavigationSplitView()
+        split.set_sidebar(Adw.NavigationPage(child=sidebar_scroll, title="功能分类"))
+        split.set_content(Adw.NavigationPage(child=self._stack, title="控制中心"))
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        header.set_show_end_title_buttons(False)
+        header.set_title_widget(self._window_title)
+        refresh = _icon_button("view-refresh-symbolic", "立即刷新状态")
+        refresh.set_name("refresh-button")
+        refresh.connect("clicked", self._on_refresh)
+        header.pack_start(refresh)
+        close = _icon_button("window-close-symbolic", "关闭")
+        close.set_name("close-button")
+        close.connect("clicked", lambda _button: self.close())
+        header.pack_end(close)
+        toolbar.add_top_bar(header)
+        toolbar.set_content(split)
+        self._toast_overlay.set_child(toolbar)
+        self.set_content(self._toast_overlay)
+
+    def close_background_work(self) -> None:
+        for page in self._background_pages:
+            page.close_background_work()
+
+    def _on_refresh(self, _button: Gtk.Button) -> None:
+        self._model.refresh_async(GLib.idle_add)
+
+    def _open_previews(self) -> None:
+        self._stack.set_visible_child_name("previews")
+        self._window_title.set_title("短时硬件预览")
+
+    def _return_to_diagnostics(self) -> None:
+        row = next(row for row in self._navigation_rows if row.get_name() == "diagnostics")
+        if self._sidebar.get_selected_row() is row:
+            self._on_row_selected(self._sidebar, row)
+        else:
+            self._sidebar.select_row(row)
+
+    def _on_row_selected(
+        self, _sidebar: Gtk.ListBox, row: Gtk.ListBoxRow | None
+    ) -> None:
+        if row is None or not row.get_selectable():
+            return
+        name = row.get_name()
+        self._stack.set_visible_child_name(name)
+        for _section, entries in NAVIGATION:
+            for entry_name, title, _icon in entries:
+                if entry_name == name:
+                    self._window_title.set_title(title)
+                    return
+
+    def _copy_diagnostics(self, body: str) -> None:
+        display = Gdk.Display.get_default()
+        if display is None:
+            self._toast_overlay.add_toast(Adw.Toast.new("无法访问剪贴板"))
+            return
+        display.get_clipboard().set(body)
+        self._toast_overlay.add_toast(Adw.Toast.new("诊断信息已复制"))
+
+
+class MechrevoApplication(Adw.Application):
+    def __init__(self, provider: StatusProvider | None = None) -> None:
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self._keyboard_control: KeyboardLightClient | None = None
+        self._preview_client = PreviewClient() if provider is None else None
+        self._daily_client = DailyClient() if provider is None else None
+        self._touchpad_control = TouchpadControl() if provider is None else None
+        self._session_radios = SessionRadios() if provider is None else None
+        self._native_hotkeys = ManagedHotkeys() if provider is None else None
+        self._preferences = UiPreferences() if provider is None else None
+        if provider is None:
+            direct_status = ReadonlyStatusAdapter(collect_default_status)
+            self._keyboard_control = KeyboardLightClient()
+            provider = CompositeStatusAdapter(
+                DbusReadonlyAdapter(direct_status), self._keyboard_control
+            )
+        self._model = PollingModel(provider)
+        self._window: MainWindow | None = None
+        self._poll_source: int | None = None
+
+    def do_activate(self) -> None:
+        if self._window is None:
+            self._window = MainWindow(self, self._model, self._keyboard_control,
+                                      self._preview_client, self._touchpad_control,
+                                      self._session_radios, self._preferences, self._daily_client,
+                                      self._native_hotkeys)
+            self._window.connect("close-request", self._on_window_close_request)
+            self._poll_source = GLib.timeout_add_seconds(1, self._refresh)
+        self._window.present()
+        self._refresh()
+
+    def do_shutdown(self) -> None:
+        self._stop_background_work()
+        Gio.Application.do_shutdown(self)
+
+    def _on_window_close_request(self, _window: MainWindow) -> bool:
+        self._stop_background_work()
+        return False
+
+    def _stop_background_work(self) -> None:
+        if self._poll_source is not None:
+            GLib.source_remove(self._poll_source)
+            self._poll_source = None
+        if self._window is not None:
+            self._window.close_background_work()
+        self._model.close()
+
+    def _refresh(self) -> bool:
+        self._model.refresh_async(GLib.idle_add)
+        return True
+
+    def notify_input_state(self, text):
+        notification = Gio.Notification.new("输入状态变化")
+        notification.set_body(text)
+        notification.set_priority(Gio.NotificationPriority.LOW)
+        self.send_notification("input-state", notification)
+
+
+def run() -> int:
+    return MechrevoApplication().run(None)

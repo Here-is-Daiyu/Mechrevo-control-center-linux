@@ -1,0 +1,17 @@
+_project_root="$(cd "${startdir}/../.." && pwd)"
+
+pkgname=mechrevo-control-center-controls
+pkgver="$(<"${_project_root}/VERSION")"
+pkgrel="$(<"${_project_root}/BUILD_NUMBER")"
+pkgdesc="Daily input, lighting, performance and power controls for Mechrevo Control Center"
+arch=('x86_64')
+license=('custom' 'LGPL-3.0-only' 'GPL-2.0-only')
+depends=("mechrevo-control-center=${pkgver}-${pkgrel}" 'polkit' 'pciutils')
+conflicts=('mechrevo-control-center-previews')
+options=('!debug' '!strip')
+backup=('etc/mechrevo-control-center/co-startup')
+
+package() {
+  python "${_project_root}/linux/install-control-center" \
+    --daily-controls-only --destdir "${pkgdir}"
+}

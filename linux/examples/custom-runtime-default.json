@@ -1,0 +1,63 @@
+{
+  "schema_version": 2,
+  "evidence": {
+    "fan_source": "capture-20260812-112645 snapshot 001 runtime M4T1.json",
+    "fan_source_sha256": "1567ce281b137d45446a23e335722ea17a9dcb901994e94eb44879b8105cb84a",
+    "performance_source": "capture-20260812-112645 snapshot 014 runtime Mode4_Profile1.json",
+    "performance_source_sha256": "a81ac8f4e5089a280f1157616e2cb293f876a2c78b3f1a95bb55772018e420ff"
+  },
+  "cpu": {
+    "spl_w": 75,
+    "sppt_w": 85,
+    "fppt_w": 85,
+    "tcc_enabled": false,
+    "tcc_c": 95
+  },
+  "gpu": {
+    "ctgp_control_enabled": true,
+    "ctgp_target_w": 115,
+    "dynamic_boost_enabled": false,
+    "dynamic_boost_w": 5
+  },
+  "fan": {
+    "respective": false,
+    "switch_speed_enabled": false,
+    "switch_speed_ms": 300,
+    "cpu": [
+      {"id": 0, "up_c": 0, "down_c": 46, "duty_percent": 0},
+      {"id": 1, "up_c": 48, "down_c": 50, "duty_percent": 30},
+      {"id": 2, "up_c": 52, "down_c": 54, "duty_percent": 35},
+      {"id": 3, "up_c": 56, "down_c": 58, "duty_percent": 40},
+      {"id": 4, "up_c": 60, "down_c": 62, "duty_percent": 50},
+      {"id": 5, "up_c": 64, "down_c": 66, "duty_percent": 55},
+      {"id": 6, "up_c": 68, "down_c": 70, "duty_percent": 60},
+      {"id": 7, "up_c": 72, "down_c": 74, "duty_percent": 70},
+      {"id": 8, "up_c": 76, "down_c": 78, "duty_percent": 80},
+      {"id": 9, "up_c": 80, "down_c": 82, "duty_percent": 90},
+      {"id": 10, "up_c": 85, "down_c": 255, "duty_percent": 100},
+      {"id": 11, "up_c": 255, "down_c": 255, "duty_percent": 100},
+      {"id": 12, "up_c": 255, "down_c": 255, "duty_percent": 100},
+      {"id": 13, "up_c": 255, "down_c": 255, "duty_percent": 100},
+      {"id": 14, "up_c": 255, "down_c": 255, "duty_percent": 100},
+      {"id": 15, "up_c": 255, "down_c": 255, "duty_percent": 100}
+    ],
+    "gpu": [
+      {"id": 0, "up_c": 0, "down_c": 44, "duty_percent": 0},
+      {"id": 1, "up_c": 46, "down_c": 48, "duty_percent": 30},
+      {"id": 2, "up_c": 50, "down_c": 52, "duty_percent": 35},
+      {"id": 3, "up_c": 54, "down_c": 56, "duty_percent": 40},
+      {"id": 4, "up_c": 58, "down_c": 60, "duty_percent": 50},
+      {"id": 5, "up_c": 62, "down_c": 64, "duty_percent": 55},
+      {"id": 6, "up_c": 66, "down_c": 68, "duty_percent": 60},
+      {"id": 7, "up_c": 70, "down_c": 72, "duty_percent": 70},
+      {"id": 8, "up_c": 74, "down_c": 76, "duty_percent": 80},
+      {"id": 9, "up_c": 78, "down_c": 80, "duty_percent": 90},
+      {"id": 10, "up_c": 81, "down_c": 255, "duty_percent": 100},
+      {"id": 11, "up_c": 255, "down_c": 255, "duty_percent": 100},
+      {"id": 12, "up_c": 255, "down_c": 255, "duty_percent": 100},
+      {"id": 13, "up_c": 255, "down_c": 255, "duty_percent": 100},
+      {"id": 14, "up_c": 255, "down_c": 255, "duty_percent": 100},
+      {"id": 15, "up_c": 255, "down_c": 255, "duty_percent": 100}
+    ]
+  }
+}

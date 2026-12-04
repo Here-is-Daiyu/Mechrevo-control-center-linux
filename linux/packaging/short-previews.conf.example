@@ -1,0 +1,14 @@
+# Staged only by --preview-session-only / mechrevo-control-center-previews.
+# Installing the companion changes the next service start; no restart hook.
+# Both preview polkit policy files are required. The kernel write gate stays
+# independently closed until the named hardware validation stage opens it.
+[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 -m mechrevo_cc.service --bus system --enable-short-previews
+Environment=PYTHONPATH=/usr/lib/mechrevo-control-center/userspace
+CapabilityBoundingSet=
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_SYS_ADMIN
+DeviceAllow=
+DeviceAllow=/dev/mechrevo-canglong16x rw
+StateDirectory=mechrevo-control-center/previews
+StateDirectoryMode=0700

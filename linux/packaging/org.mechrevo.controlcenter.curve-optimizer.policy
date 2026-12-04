@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <action id="org.mechrevo.controlcenter.curve-optimizer">
+    <description>Manage the Canglong per-core CPU curve and its boot preference</description>
+    <description xml:lang="zh_CN">管理苍龙处理器逐核 CO 与开机应用设置</description>
+    <message>Authenticate to access the CPU Curve Optimizer</message>
+    <message xml:lang="zh_CN">访问处理器逐核 CO 需要管理员认证</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/mechrevo-control-center-co</annotate>
+  </action>
+</policyconfig>

@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.o
+*.ko
+*.mod
+*.mod.c
+.*.cmd
+Module.symvers
+modules.order
+/packaging/arch*/pkg/
+/packaging/arch*/src/
+*.pkg.tar.zst

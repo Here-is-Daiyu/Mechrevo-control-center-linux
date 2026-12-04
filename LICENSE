@@ -1,0 +1,18 @@
+Mechrevo Control Center license status
+
+The original control-center code in this repository has not been released
+under an open-source license. No permission beyond rights provided by
+applicable law is granted by this file.
+
+Third-party components retain their own licenses. The packaged keyboard
+daemon incorporates github.com/google/gousb v1.1.3, which is distributed
+under the Apache License 2.0. Its license text is shipped separately as
+gousb-Apache-2.0.txt.
+
+The package also distributes the machine-specific OEM display profiles
+Default.icm and sRGB.icm at the user's explicit direction. Both files carry
+the embedded notice `Copyright X-Rite, Inc.` and remain the property of their
+respective rightsholder. Their inclusion and this provenance notice does not
+represent a license grant or a claim that redistribution permission has been
+independently confirmed. See OEM_COLOR_PROFILES.md in the installed
+documentation for exact hashes and collection provenance.

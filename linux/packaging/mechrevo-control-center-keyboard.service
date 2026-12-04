@@ -1,0 +1,35 @@
+[Unit]
+Description=Mechrevo Control Center per-user keyboard HID owner
+Documentation=file:/usr/share/doc/mechrevo-control-center/README.md
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/mechrevo-control-center-keyboardd --config=%S/mechrevo-control-center/keyboard.json --legacy-config=%h/.config/keyboard-light/config.json --keymap=/usr/share/mechrevo-control-center/keymap_phys.json
+Restart=on-failure
+RestartSec=2s
+RuntimeDirectory=mechrevo-control-center
+RuntimeDirectoryMode=0700
+StateDirectory=mechrevo-control-center
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+# libusb uses an AF_NETLINK udev monitor while the private control API remains AF_UNIX.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=graphical-session.target

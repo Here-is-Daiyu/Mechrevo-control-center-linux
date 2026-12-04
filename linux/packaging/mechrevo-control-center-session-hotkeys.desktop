@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Mechrevo session hotkeys
+Exec=/usr/libexec/mechrevo-control-center-session-hotkeys configure
+OnlyShowIn=GNOME;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

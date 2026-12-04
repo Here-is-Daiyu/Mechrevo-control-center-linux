@@ -1,0 +1,7 @@
+#!/usr/bin/python3 -I
+import sys
+
+sys.path.insert(0, '/usr/lib/mechrevo-control-center/userspace')
+from mechrevo_cc.mux_control import main
+
+raise SystemExit(main())

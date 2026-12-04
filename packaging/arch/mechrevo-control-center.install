@@ -1,0 +1,54 @@
+pre_install() {
+  if systemctl is-active --quiet mechrevo-power-profile-sync.service; then
+    install -d /run/mechrevo-control-center-package
+    touch /run/mechrevo-control-center-package/legacy-sync-was-active
+    systemctl stop mechrevo-power-profile-sync.service
+  fi
+  systemctl disable mechrevo-power-profile-sync.service >/dev/null 2>&1 || true
+}
+
+post_install() {
+  systemctl daemon-reload
+  udevadm control --reload-rules
+  udevadm trigger --subsystem-match=usb --attr-match=idVendor=048d || true
+  /usr/libexec/mechrevo-control-center-package-hotkeys configure
+
+  echo "Run 'mechrevo-control-center-activate' from the target desktop user session."
+  if [[ -e /run/mechrevo-control-center-package/legacy-sync-was-active ]]; then
+    echo "The legacy profile synchronizer was stopped; activate the unified service now."
+    rm -f /run/mechrevo-control-center-package/legacy-sync-was-active
+  fi
+}
+
+pre_upgrade() {
+  if systemctl is-active --quiet mechrevo-control-center.service; then
+    install -d /run/mechrevo-control-center-package
+    touch /run/mechrevo-control-center-package/system-service-was-active
+    systemctl stop mechrevo-control-center.service
+  fi
+}
+
+post_upgrade() {
+  systemctl daemon-reload
+  udevadm control --reload-rules
+  if [[ -e /run/mechrevo-control-center-package/system-service-was-active ]]; then
+    systemctl start mechrevo-control-center.service
+    rm -f /run/mechrevo-control-center-package/system-service-was-active
+  fi
+  echo "Restart mechrevo-control-center-keyboard.service in each active user session."
+  /usr/libexec/mechrevo-control-center-package-hotkeys configure
+}
+
+pre_remove() {
+  local hotkey_status=0
+  /usr/libexec/mechrevo-control-center-package-hotkeys restore || hotkey_status=$?
+  systemctl disable --now mechrevo-control-center.service >/dev/null 2>&1 || true
+  return "$hotkey_status"
+}
+
+post_remove() {
+  systemctl daemon-reload
+  systemctl reset-failed mechrevo-control-center.service >/dev/null 2>&1 || true
+  udevadm control --reload-rules
+  echo "Owned session shortcuts were restored; other user state and user-service enablement are preserved."
+}
