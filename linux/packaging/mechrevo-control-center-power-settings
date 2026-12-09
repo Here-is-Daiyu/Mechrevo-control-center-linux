@@ -1,0 +1,131 @@
+#!/usr/bin/python3 -I
+"""Authorized, fixed-scope audio boot and BAT0 settings."""
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+THRESHOLD = Path("/sys/class/power_supply/BAT0/charge_control_end_threshold")
+CHARGE_CONF = Path("/etc/modprobe.d/mechrevo-charge.conf")
+AUDIO_CONF = Path("/etc/mkinitcpio.conf.d/85-mechrevo-audio.conf")
+HOOK = b"HOOKS+=(mechrevo_audio)\n"
+IMAGE = Path("/boot/initramfs-linux-cachyos.img")
+ENTRY = "kernel/firmware/acpi/audio.aml"
+OEM = "8102464cb9bb2f97503c983ff61af88915575e4ce9a6bcd2edbfa69476f3237f"
+PATCHED = "d2933d5e2d0cc708defb5c0abefabbc4802b6b2ae26a85e8fd1db7784ad5be9d"
+
+
+def save(path, data):
+    if data is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(data)
+        os.fchmod(tmp.fileno(), 0o644)
+    os.replace(tmp.name, path)
+
+
+def existing(path):
+    if path.is_symlink():
+        raise ValueError("配置由外部链接管理")
+    return path.read_bytes() if path.exists() else None
+
+
+def charge(value, previous, remember):
+    target, expected = int(value), int(previous)
+    if not 40 <= target <= 100 or remember not in ("boot", "session"):
+        raise ValueError("无效充电上限")
+    before = int(THRESHOLD.read_text())
+    if before != expected:
+        raise ValueError("系统阈值已变化，请刷新后应用")
+    prefix = "options mechrevo_canglong16x boot_charge_end_threshold="
+    old = existing(CHARGE_CONF)
+    if old is not None and old not in {(prefix + str(v) + "\n").encode() for v in range(40, 101)}:
+        raise ValueError("已有自定义开机配置，请先检查")
+    config = (prefix + str(target) + "\n").encode() if remember == "boot" else None
+    THRESHOLD.write_text(str(target))
+    try:
+        if int(THRESHOLD.read_text()) != target:
+            raise ValueError("阈值回读不一致")
+        if config != old:
+            save(CHARGE_CONF, config)
+    except Exception:
+        THRESHOLD.write_text(str(before))
+        raise
+
+
+def audio(install):
+    old = existing(AUDIO_CONF)
+    if old not in (None, HOOK):
+        raise ValueError("已有自定义音频启动配置")
+    if not install and old is None:
+        return
+    if install:
+        hashes = [hashlib.sha256(b).hexdigest()
+                  for p in Path("/sys/firmware/acpi/tables").glob("SSDT*")
+                  if (b := p.read_bytes())[16:24] == b"CPMACPV4"]
+        if hashes not in ([OEM], [PATCHED]):
+            raise ValueError("当前 CPMACPV4 与已验收版本不匹配")
+    if IMAGE.is_symlink() or not IMAGE.is_file():
+        raise ValueError("缺少受支持的 CachyOS 启动镜像")
+    with tempfile.TemporaryDirectory(dir=IMAGE.parent) as tmp:
+        image = Path(tmp) / "initramfs.img"
+        def entries(path):
+            return {line.strip().removeprefix("./") for line in subprocess.check_output(
+                ["/usr/bin/lsinitcpio", "--early", str(path)], text=True).splitlines()
+                if "kernel/firmware/acpi/" in line and line.endswith(".aml")}
+        original = entries(IMAGE)
+        save(AUDIO_CONF, HOOK if install else None)
+        try:
+            subprocess.run(["/usr/bin/mkinitcpio", "-k", "/boot/vmlinuz-linux-cachyos",
+                            "-g", str(image)], check=True)
+            if entries(image) != ((original | {ENTRY}) if install else (original - {ENTRY})):
+                raise ValueError("启动镜像 ACPI 表清单校验失败")
+            for path in original - {ENTRY}:
+                command = ["/usr/bin/bsdtar", "-xOf"]
+                if subprocess.check_output(command + [str(IMAGE), path]) != subprocess.check_output(
+                        command + [str(image), path]):
+                    raise ValueError("现有 ACPI 覆盖内容发生变化")
+            if install:
+                payload = subprocess.check_output(["/usr/bin/bsdtar", "-xOf", str(image), ENTRY])
+                if hashlib.sha256(payload).hexdigest() != PATCHED:
+                    raise ValueError("启动镜像中的音频表校验失败")
+            os.chmod(image, 0o600)
+            os.replace(image, IMAGE)
+        except BaseException:
+            save(AUDIO_CONF, old)
+            raise
+
+
+def main():
+    args = sys.argv[1:]
+    if os.geteuid() != 0:
+        raise ValueError("需要管理员授权")
+    if args == ["audio-remove"] and not AUDIO_CONF.exists():
+        return
+    with open("/run/mechrevo-power-settings.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args == ["audio-remove"]:
+            audio(False)
+            return
+        dmi = Path("/sys/class/dmi/id")
+        if ((dmi / "board_name").read_text().strip() != "CANGLONG Series-X6xR55xY"
+                or (dmi / "bios_version").read_text().strip() != "N.1.40MRO57"):
+            raise ValueError("当前机型或 BIOS 不匹配")
+        if args == ["audio-install"]:
+            audio(True)
+        elif len(args) == 4 and args[0] == "charge":
+            charge(*args[1:])
+        else:
+            raise ValueError("未知操作")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

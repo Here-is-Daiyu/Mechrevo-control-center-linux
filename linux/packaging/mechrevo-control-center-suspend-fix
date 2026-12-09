@@ -1,0 +1,89 @@
+#!/usr/bin/python3 -I
+"""Manage the single MRO57 sleep fix installed by the control center."""
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+UNIT = "dgpu-no-pciehp.service"
+SYSTEM = Path("/etc/systemd/system")
+LOCAL = SYSTEM / UNIT
+TEMPLATE = Path("/usr/share/mechrevo-control-center") / UNIT
+OPT_OUT = Path("/etc/mechrevo-control-center/suspend-fix.disabled")
+PORT = Path("/sys/bus/pci_express/devices/0000:00:01.1:pcie004")
+LEGACY_HASH = '01de7e3382253574f486c0ce69862b94523be3399b8bd222f12445e753ac8f44'
+TARGETS = ("sleep.target", "multi-user.target")
+
+
+def supported():
+    dmi = Path("/sys/class/dmi/id")
+    return ((dmi / "board_name").read_text().strip() == "CANGLONG Series-X6xR55xY"
+            and (dmi / "bios_version").read_text().strip() == "N.1.40MRO57"
+            and PORT.exists())
+
+
+def owned():
+    return (not LOCAL.is_symlink() and LOCAL.is_file()
+            and (hashlib.sha256(LOCAL.read_bytes()).hexdigest() == LEGACY_HASH
+                 or LOCAL.read_bytes() == TEMPLATE.read_bytes()))
+
+
+def status():
+    if not supported():
+        return "当前平台不适用"
+    if LOCAL.is_symlink() or LOCAL.exists() and not owned():
+        return "已有自定义系统单元，请在系统配置中管理"
+    enabled = [target for target in TARGETS
+               if (SYSTEM / (target + ".wants") / UNIT).resolve() == LOCAL and LOCAL.exists()]
+    binding = "pciehp 已绑定" if (PORT / "driver").resolve().name == "pciehp" else "pciehp 未绑定"
+    return ("已安装 · " + ("开机及睡前已启用" if len(enabled) == 2 else "启用链接不完整")
+            if LOCAL.exists() else "未安装") + " · " + binding
+
+
+def systemctl(*args):
+    subprocess.run(["/usr/bin/systemctl", *args], check=True)
+
+
+def change(action):
+    if action == "default" and (OPT_OUT.exists() or not supported()):
+        return
+    if action == "install" and not supported():
+        raise ValueError("当前平台不适用")
+    if LOCAL.is_symlink() or LOCAL.exists() and not owned():
+        if action in ("default", "cleanup"):
+            return
+        raise ValueError("请先检查现有自定义单元")
+    if action in ("default", "install"):
+        with tempfile.NamedTemporaryFile(dir=SYSTEM, delete=False) as tmp:
+            tmp.write(TEMPLATE.read_bytes())
+            os.fchmod(tmp.fileno(), 0o644)
+        os.replace(tmp.name, LOCAL)
+        systemctl("daemon-reload")
+        systemctl("enable", UNIT)
+        OPT_OUT.unlink(missing_ok=True)
+    else:
+        if action == "remove":
+            OPT_OUT.parent.mkdir(parents=True, exist_ok=True)
+            OPT_OUT.touch()
+        if LOCAL.exists():
+            systemctl("disable", UNIT)
+            LOCAL.unlink()
+            systemctl("daemon-reload")
+
+
+if __name__ == "__main__":
+    try:
+        action, = sys.argv[1:]
+        if action == "status":
+            print(status())
+        elif action in ("default", "install", "remove", "cleanup") and os.geteuid() == 0:
+            with open("/run/mechrevo-suspend-fix.lock", "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                change(action)
+        else:
+            raise ValueError("invalid operation or missing administrator authorization")
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

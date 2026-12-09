@@ -3,8 +3,10 @@
 import json
 from collections.abc import Mapping
 
-from gi.repository import Adw, GObject, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
+from .power_settings import AUDIO, apply_setting
+from . import authorized_helper
 from .model import capability_view, feature_rows
 from .ui_text import capability_subtitle_zh, feature_title, reason_text, status_text
 
@@ -17,7 +19,7 @@ LOCAL_RESULTS = (
     ("高能狂暴／静音狂暴", "已确认原厂子模式和独立 OC 开关；本机 Linux 尚未验证子模式切换。"),
     ("NVIDIA 频率偏移", "核心写入和恢复成功，但多个性能档回读同一值。显存尚未试写。"),
     ("CPU 逐核降压", "已确认开机应用后 16 核回读与方案一致。手动恢复和 Linux 负载稳定性待验证。"),
-    ("电池充电上限", "能读取电池状态；尚未确认本机能按指定百分比停止充电。"),
+    ("电池充电上限", "MRO57 已确认在 89% 停充，解除上限后恢复充电。"),
     ("A 面 Logo 拔电失光", "配置保持原值时也可能失光；实测手动调亮度可重新点亮，自动恢复待验证。"),
 )
 
@@ -42,7 +44,34 @@ class DiagnosticsPage(Adw.PreferencesPage):
             settings.add(row)
         daily.actions.remove(daily.cancel)
         daily.service.add_suffix(daily.cancel)
+        self._suspend_helper = "/usr/libexec/mechrevo-control-center-suspend-fix"
+        self._suspend_row = Adw.ActionRow(title="独显根端口挂起修复", use_markup=False)
+        self._suspend_buttons = []
+        for label, action in (("刷新", "status"), ("安装／重装", "install"), ("卸载", "remove")):
+            button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+            button.connect("clicked", lambda _, op=action: self._suspend_action(op))
+            self._suspend_row.add_suffix(button)
+            self._suspend_buttons.append(button)
+        settings.add(self._suspend_row)
+        self._suspend_action("status")
+        self._audio_row = Adw.ActionRow(title="合盖唤醒后恢复扬声器", use_markup=False)
+        refresh_audio = Gtk.Button(label="读取本次启动", valign=Gtk.Align.CENTER)
+        refresh_audio.connect("clicked", self._audio_boot_status)
+        self._audio_row.set_subtitle("查看 CPMACPV4 表覆盖及 AMD HDA 超时记录")
+        self._audio_row.add_suffix(refresh_audio)
+        audio_group = Adw.PreferencesGroup(title="音频唤醒修复",
+            description="适用于本机 ALC274。安装或回滚会重建 CachyOS 主内核启动镜像，下次正常启动生效。")
+        audio_group.add(self._audio_row)
+        self._audio_manage = Adw.ActionRow(title="启动镜像配置", use_markup=False)
+        self._audio_manage.set_subtitle("已配置" if AUDIO.exists() else "未配置")
+        for label, operation in (("安装／重装", "audio-install"), ("卸载并回滚", "audio-remove")):
+            button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+            button.connect("clicked", lambda _, op=operation: self._manage_audio(op))
+            self._audio_manage.add_suffix(button)
+        audio_group.add(self._audio_manage)
         self.add(settings)
+        self.add(audio_group)
+        self._audio_boot_status(refresh_audio)
 
         tools = Adw.PreferencesGroup(title="硬件测试", description="短时预览需独立组件，执行后会尝试恢复原设置。")
         test = Adw.ActionRow(title="五秒硬件预览", use_markup=False)
@@ -72,6 +101,74 @@ class DiagnosticsPage(Adw.PreferencesPage):
         self.add(details)
         model.connect(self._update)
         self._update(model.summary)
+
+    def _manage_audio(self, operation):
+        self._audio_manage.set_sensitive(False)
+        self._audio_manage.set_subtitle("正在等待授权并准备启动镜像…")
+        def done(error):
+            self._audio_manage.set_sensitive(True)
+            self._audio_manage.set_subtitle(error or (
+                "已配置 · 下次正常启动生效" if AUDIO.exists() else "已卸载 · 下次正常启动恢复"))
+        apply_setting([operation], done)
+
+    def _audio_boot_status(self, button):
+        button.set_sensitive(False)
+        try:
+            process = Gio.Subprocess.new(
+                ["/usr/bin/journalctl", "-b", "-k", "--no-pager", "-o", "cat",
+                 "-g", r"CPMACPV4|05:00\.6: CORB reset timeout"],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
+            process.communicate_utf8_async(None, None, self._audio_boot_done, button)
+        except GLib.Error as error:
+            self._audio_row.set_subtitle(str(error))
+            button.set_sensitive(True)
+
+    def _audio_boot_done(self, process, result, button):
+        button.set_sensitive(True)
+        try:
+            _, log, err = process.communicate_utf8_finish(result)
+            lines = (log or "").splitlines()
+            tables = [line for line in lines if "ACPI: SSDT " in line and "CPMACPV4" in line]
+            if not process.get_successful() or not tables:
+                self._audio_row.set_subtitle(err.strip() if err and err.strip() else "未取得本次启动的音频表记录")
+                return
+            revision = tables[-1].split("CPMACPV4", 1)[1].split()[0]
+            override = any("Table Upgrade: override" in line and "CPMACPV4" in line for line in lines)
+            errors = sum("05:00.6: CORB reset timeout" in line for line in lines)
+            self._audio_row.set_subtitle(
+                f"CPMACPV4 修订 {revision} · {'已覆盖' if override else '未见覆盖记录'} · "
+                f"本次启动 CORB 超时 {errors} 次")
+        except GLib.Error as error:
+            self._audio_row.set_subtitle(str(error))
+
+    def _suspend_action(self, action):
+        for button in self._suspend_buttons:
+            button.set_sensitive(False)
+        try:
+            if action == "status":
+                process = Gio.Subprocess.new(
+                    [self._suspend_helper, action],
+                    Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
+                process.communicate_utf8_async(None, None, self._suspend_done, action)
+            else:
+                authorized_helper.start_helper(self._suspend_helper, [action], self._suspend_done, action)
+        except GLib.Error as error:
+            self._suspend_row.set_subtitle(str(error))
+            self._suspend_buttons[0].set_sensitive(True)
+
+    def _suspend_done(self, process, result, action):
+        for button in self._suspend_buttons:
+            button.set_sensitive(True)
+        try:
+            code, out, err = authorized_helper.read_reply(process, result)
+            if code:
+                self._suspend_row.set_subtitle(err or "操作未完成，请刷新查看状态")
+            elif action == "status":
+                self._suspend_row.set_subtitle(out)
+            else:
+                self._suspend_action("status")
+        except (GLib.Error, authorized_helper.HelperInterrupted) as error:
+            self._suspend_row.set_subtitle(str(error))
 
     def _update(self, summary):
         payload = self._model.payload

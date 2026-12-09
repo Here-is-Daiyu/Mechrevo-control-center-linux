@@ -1,0 +1,13 @@
+[Unit]
+Description=Unbind pciehp from the MUX dGPU root port
+Before=sleep.target
+ConditionPathExists=/sys/bus/pci_express/drivers/pciehp/0000:00:01.1:pcie004
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/grep -Fxq "CANGLONG Series-X6xR55xY" /sys/class/dmi/id/board_name
+ExecCondition=/usr/bin/grep -Fxq N.1.40MRO57 /sys/class/dmi/id/bios_version
+ExecStart=/bin/sh -c 'echo 0000:00:01.1:pcie004 > /sys/bus/pci_express/drivers/pciehp/unbind'
+
+[Install]
+WantedBy=multi-user.target sleep.target

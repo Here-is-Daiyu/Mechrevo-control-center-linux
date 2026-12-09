@@ -11,6 +11,7 @@ post_install() {
   systemctl daemon-reload
   udevadm control --reload-rules
   udevadm trigger --subsystem-match=usb --attr-match=idVendor=048d || true
+  /usr/libexec/mechrevo-control-center-suspend-fix default
   /usr/libexec/mechrevo-control-center-package-hotkeys configure
 
   echo "Run 'mechrevo-control-center-activate' from the target desktop user session."
@@ -36,10 +37,13 @@ post_upgrade() {
     rm -f /run/mechrevo-control-center-package/system-service-was-active
   fi
   echo "Restart mechrevo-control-center-keyboard.service in each active user session."
+  /usr/libexec/mechrevo-control-center-suspend-fix default
   /usr/libexec/mechrevo-control-center-package-hotkeys configure
 }
 
 pre_remove() {
+  /usr/libexec/mechrevo-control-center-power-settings audio-remove || return 1
+  /usr/libexec/mechrevo-control-center-suspend-fix cleanup || return 1
   local hotkey_status=0
   /usr/libexec/mechrevo-control-center-package-hotkeys restore || hotkey_status=$?
   systemctl disable --now mechrevo-control-center.service >/dev/null 2>&1 || true

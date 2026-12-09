@@ -116,12 +116,7 @@ def main() -> int:
             dkms / "mechrevo_daily_performance.h",
             dkms / "mechrevo_hotkey_dispatch.h",
         ))
-        license_text = " ".join(
-            project_license.read_text(encoding="utf-8").split()
-        )
-        assert "not been released under an open-source license" in license_text
-        assert "Copyright X-Rite, Inc." in license_text
-        assert "does not represent a license grant" in license_text
+        assert project_license.read_bytes() == (LINUX.parent / "LICENSE").read_bytes()
         assert "Apache License" in gousb_license.read_text(encoding="utf-8")
         expected_icc_hashes = {
             default_icc: "499534fa99f50d670e0809113c6b74dc589523a7cacec253f74712da6254c28c",

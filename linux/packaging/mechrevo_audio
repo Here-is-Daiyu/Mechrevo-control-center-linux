@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+build() {
+    [[ "$KERNELVERSION" == *-cachyos ]] || return 0
+    [[ "$(< /sys/class/dmi/id/board_name)" == "CANGLONG Series-X6xR55xY" &&
+       "$(< /sys/class/dmi/id/bios_version)" == N.1.40MRO57 ]] || return 0
+    add_file_early /usr/share/mechrevo-control-center/CPMACPV4-r2.aml /kernel/firmware/acpi/audio.aml
+}
+help() { echo 'Include the MRO57 analog audio wake fix for the CachyOS main kernel.'; }

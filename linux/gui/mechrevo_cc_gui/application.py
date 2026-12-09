@@ -608,9 +608,11 @@ class GraphicsPage(CapabilityPage):
 class PowerPage(CapabilityPage):
     def __init__(self, model, daily):
         super().__init__(model, "电池与电源", "battery-symbolic")
+        from .power_settings import ChargeGroup
         self.add(BatteryStatusGroup(model))
+        self.add(ChargeGroup())
         self.add_section("电池养护", ("battery_three_modes",),
-                         description="可查看养护档位，暂不支持设置充电上限。")
+                         description="查看固件报告的养护档位。")
         controls = Adw.PreferencesGroup(title="关机与来电")
         for operation in ("shutdown-usb", "ac-recovery"):
             add_daily_control(daily, controls, operation)

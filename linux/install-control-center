@@ -71,6 +71,18 @@ def install(
         raise ValueError("--destdir must be an absolute path")
     installed: list[Path] = []
     mappings = (
+        (PACKAGING / "mechrevo_audio", Path("usr/lib/initcpio/install/mechrevo_audio"), 0o644),
+        (PACKAGING / "CPMACPV4-r2.aml", Path("usr/share/mechrevo-control-center/CPMACPV4-r2.aml"), 0o644),
+        (PACKAGING / "mechrevo-control-center-power-settings",
+         Path("usr/libexec/mechrevo-control-center-power-settings"), 0o755),
+        (PACKAGING / "org.mechrevo.controlcenter.power-settings.policy",
+         Path("usr/share/polkit-1/actions/org.mechrevo.controlcenter.power-settings.policy"), 0o644),
+        (PACKAGING / "dgpu-no-pciehp.service",
+         Path("usr/share/mechrevo-control-center/dgpu-no-pciehp.service"), 0o644),
+        (PACKAGING / "mechrevo-control-center-suspend-fix",
+         Path("usr/libexec/mechrevo-control-center-suspend-fix"), 0o755),
+        (PACKAGING / "org.mechrevo.controlcenter.suspend-fix.policy",
+         Path("usr/share/polkit-1/actions/org.mechrevo.controlcenter.suspend-fix.policy"), 0o644),
         (
             PACKAGING / "mechrevo-control-center-service",
             Path("usr/libexec/mechrevo-control-center-service"), 0o755,

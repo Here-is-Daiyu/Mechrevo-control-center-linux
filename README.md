@@ -38,3 +38,13 @@ respective rightsholder. Their inclusion and this provenance notice does not
 represent a license grant or a claim that redistribution permission has been
 independently confirmed. See OEM_COLOR_PROFILES.md in the installed
 documentation for exact hashes and collection provenance.
+
+## 独显根端口挂起修复
+
+从 0.2.0-45 起主包在匹配的 MRO57 上安装并启用 `dgpu-no-pciehp.service`，在开机及睡前按需解绑指定独显根端口的 pciehp。控制中心「诊断与测试 → 日常控制」显示单元、启用链接与实际绑定状态，可卸载或重装。卸载后升级会保留选择，当前已解绑的端口在重启后恢复默认绑定。重装后下次挂起或开机时应用。自定义同名单元由管理员管理。
+
+## 电池与音频设置
+
+「电池与电源 → 充电上限」显示 BAT0 实际值。选择 40–99%，可选开机应用，然后点击应用。解除上限恢复 100% 并清除控制中心管理的开机偏好。
+
+「诊断与测试 → 音频唤醒修复」分别显示本次启动的 CPMACPV4 修订和下次启动配置。安装或卸载需要管理员认证，成功后重启进入普通 CachyOS 主内核。驱动模块和音频表均针对 MRO57。若主内核启动异常，可从 GRUB 选择 LTS，再执行 `sudo /usr/libexec/mechrevo-control-center-power-settings audio-remove` 重建主内核镜像。

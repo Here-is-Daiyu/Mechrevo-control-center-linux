@@ -1,0 +1,36 @@
+<?xml version='1.0' encoding='utf-8'?>
+<policyconfig>
+  <action id="org.mechrevo.controlcenter.audio-install">
+    <description>安装音频唤醒修复并重建启动镜像</description>
+    <message>安装音频唤醒修复并重建启动镜像需要管理员认证</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/mechrevo-control-center-power-settings</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">audio-install</annotate>
+  </action>
+  <action id="org.mechrevo.controlcenter.audio-remove">
+    <description>卸载音频唤醒修复并重建启动镜像</description>
+    <message>卸载音频唤醒修复并重建启动镜像需要管理员认证</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/mechrevo-control-center-power-settings</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">audio-remove</annotate>
+  </action>
+  <action id="org.mechrevo.controlcenter.charge">
+    <description>设置电池充电上限</description>
+    <message>设置电池充电上限需要管理员认证</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/mechrevo-control-center-power-settings</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">charge</annotate>
+  </action>
+</policyconfig>
