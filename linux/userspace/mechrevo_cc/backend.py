@@ -546,6 +546,12 @@ class Backend:
     def restore_default_fan(self) -> None:
         fcntl.ioctl(self._fd, MCC_IOC_RESTORE_DEFAULT_FAN)
 
+    def trial_charge_target(self, percent: int) -> None:
+        if not 40 <= percent <= 99:
+            raise ValueError("trial target must be 40..99 percent")
+        request = ctypes.c_uint32(percent)
+        fcntl.ioctl(self._fd, _ioc(1, 0xB7, 0x12, ctypes.sizeof(request)), request, False)
+
     def heartbeat(self) -> None:
         fcntl.ioctl(self._fd, MCC_IOC_HEARTBEAT)
 

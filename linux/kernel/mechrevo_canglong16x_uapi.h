@@ -305,4 +305,6 @@ struct mcc_daily_power_request {
 
 #define MCC_IOC_SET_WEBCAM _IOW(MCC_IOC_MAGIC, 0x11, struct mcc_daily_input_request)
 
+#define MCC_IOC_TRIAL_CHARGE_TARGET _IOW(MCC_IOC_MAGIC, 0x12, __u32)
+
 #endif

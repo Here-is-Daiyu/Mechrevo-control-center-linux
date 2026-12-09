@@ -5,7 +5,7 @@ pkgver="$(<"${_project_root}/VERSION")"
 pkgrel="$(<"${_project_root}/BUILD_NUMBER")"
 pkgdesc="Optional five-second hardware preview permissions for Mechrevo Control Center"
 arch=('any')
-license=('custom')
+license=('GPL-3.0-only')
 depends=("mechrevo-control-center=${pkgver}-${pkgrel}" 'polkit')
 conflicts=('mechrevo-control-center-controls')
 options=('!debug')

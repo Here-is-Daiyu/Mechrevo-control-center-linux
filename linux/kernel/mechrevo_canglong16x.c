@@ -5,6 +5,7 @@
  */
 
 #include <linux/acpi.h>
+#include <acpi/battery.h>
 #include <linux/bitops.h>
 #include <linux/capability.h>
 #include <linux/dmi.h>
@@ -176,6 +177,11 @@ static const struct mcc_custom_profile mcc_runtime_fan_profile = {
 
 #define MCC_CURRENT_BIOS "N.1.40MRO57"
 
+static unsigned int boot_charge_end_threshold;
+module_param(boot_charge_end_threshold, uint, 0400);
+MODULE_PARM_DESC(boot_charge_end_threshold,
+		 "Optional BAT0 end threshold on battery registration (0=leave unchanged)");
+
 static bool enable_daily_controls;
 module_param(enable_daily_controls, bool, 0400);
 MODULE_PARM_DESC(enable_daily_controls,
@@ -255,6 +261,8 @@ struct mcc_session {
 	u8 input_restore_selector;
 	bool input_restore_value;
 	bool input_restore;
+	bool charge_restore;
+	u8 original_charge_target;
 	bool igpu_restore;
 	bool restore_valid;
 	bool restore_forced;
@@ -264,6 +272,8 @@ struct mcc_session {
 };
 
 struct mcc_device {
+	struct acpi_battery_hook battery_hook;
+	struct power_supply *charge_battery;
 	struct acpi_device *adev;
 	acpi_handle amw0_handle;
 	struct miscdevice miscdev;
@@ -1330,9 +1340,152 @@ static int mcc_write_raw_state(struct mcc_device *mdev,
 	return first_error;
 }
 
+/* Bit 7 is updated asynchronously by firmware. Verify the target only. */
+static int mcc_charge_target_write(struct mcc_device *mdev, u8 raw, u8 target)
+{
+	u8 verify;
+	int ret;
+
+	ret = mcc_ec_write(mdev, EC_CHARGE_UPPER, (raw & BIT(7)) | target);
+	if (ret)
+		return ret;
+	ret = mcc_ec_read(mdev, EC_CHARGE_UPPER, &verify);
+	if (ret)
+		return ret;
+	return (verify & 0x7f) == target ? 0 : -EIO;
+}
+
+static const enum power_supply_property mcc_charge_properties[] = {
+	POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
+};
+
+static int mcc_threshold_get(struct power_supply *psy,
+			     const struct power_supply_ext *ext, void *data,
+			     enum power_supply_property prop,
+			     union power_supply_propval *value)
+{
+	struct mcc_device *mdev = data;
+	u8 raw;
+	int ret;
+
+	mutex_lock(&mdev->lock);
+	ret = mdev->removed ? -ENODEV : mdev->suspended ? -EHOSTDOWN :
+		mcc_ec_read(mdev, EC_CHARGE_UPPER, &raw);
+	if (!ret) {
+		raw &= 0x7f;
+		if (raw > 100)
+			ret = -EIO;
+		else
+			value->intval = raw ? raw : 100;
+	}
+	mutex_unlock(&mdev->lock);
+	return ret;
+}
+
+static int mcc_threshold_set(struct power_supply *psy,
+			     const struct power_supply_ext *ext, void *data,
+			     enum power_supply_property prop,
+			     const union power_supply_propval *value)
+{
+	struct mcc_device *mdev = data;
+	bool changed = false;
+	u8 raw, current_raw, target, project;
+	int ret;
+
+	if (value->intval < 40 || value->intval > 100)
+		return -EINVAL;
+	target = value->intval == 100 ? 0 : value->intval;
+	mutex_lock(&mdev->lock);
+	ret = mdev->removed ? -ENODEV : mdev->suspended ? -EHOSTDOWN :
+		mdev->daily_blocked ? -EUCLEAN : mdev->owner ? -EBUSY :
+		mcc_ec_read(mdev, EC_PROJECT_ID, &project);
+	if (!ret && project != MCC_EXPECTED_PROJECT_ID)
+		ret = -EKEYREJECTED;
+	if (!ret)
+		ret = mcc_ec_read(mdev, EC_CHARGE_UPPER, &raw);
+	if (!ret && (raw & 0x7f) > 100)
+		ret = -EIO;
+	if (!ret && (raw & 0x7f) != target) {
+		ret = mcc_charge_target_write(mdev, raw, target);
+		changed = !ret;
+		if (ret && (mcc_ec_read(mdev, EC_CHARGE_UPPER, &current_raw) ||
+			    current_raw == U8_MAX ||
+			    mcc_charge_target_write(mdev, current_raw, raw & 0x7f))) {
+			mdev->daily_blocked = true;
+			ret = -EUCLEAN;
+		}
+	}
+	mutex_unlock(&mdev->lock);
+	if (changed)
+		power_supply_changed(psy);
+	return ret;
+}
+
+static int mcc_threshold_writable(struct power_supply *psy,
+				  const struct power_supply_ext *ext, void *data,
+				  enum power_supply_property prop)
+{
+	return prop == POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD;
+}
+
+static const struct power_supply_ext mcc_charge_ext = {
+	.name = "mechrevo-canglong-charge",
+	.properties = mcc_charge_properties,
+	.num_properties = ARRAY_SIZE(mcc_charge_properties),
+	.get_property = mcc_threshold_get,
+	.set_property = mcc_threshold_set,
+	.property_is_writeable = mcc_threshold_writable,
+};
+
+static int mcc_battery_add(struct power_supply *psy, struct acpi_battery_hook *hook)
+{
+	struct mcc_device *mdev = container_of(hook, struct mcc_device, battery_hook);
+	struct device *dev = mdev->miscdev.parent;
+	union power_supply_propval value = { .intval = boot_charge_end_threshold };
+	int ret;
+
+	if (strcmp(psy->desc->name, "BAT0"))
+		return 0;
+	ret = power_supply_register_extension(psy, &mcc_charge_ext, dev, mdev);
+	if (ret) {
+		dev_warn(dev, "BAT0 threshold registration failed: %d\n", ret);
+		return 0;
+	}
+	mdev->charge_battery = psy;
+	if (boot_charge_end_threshold) {
+		ret = mcc_threshold_set(psy, &mcc_charge_ext, mdev,
+					POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD, &value);
+		if (ret)
+			dev_warn(dev, "BAT0 startup threshold failed: %d\n", ret);
+	}
+	return 0;
+}
+
+static int mcc_battery_remove(struct power_supply *psy, struct acpi_battery_hook *hook)
+{
+	struct mcc_device *mdev = container_of(hook, struct mcc_device, battery_hook);
+
+	if (mdev->charge_battery == psy) {
+		power_supply_unregister_extension(psy, &mcc_charge_ext);
+		mdev->charge_battery = NULL;
+	}
+	return 0;
+}
+
 static int mcc_restore_session(struct mcc_device *mdev,
 			       struct mcc_session *session)
 {
+	if (session->charge_restore) {
+		u8 raw;
+		int ret = mcc_ec_read(mdev, EC_CHARGE_UPPER, &raw);
+
+		if (ret || raw == U8_MAX)
+			return ret ? ret : -EIO;
+		ret = mcc_charge_target_write(mdev, raw, session->original_charge_target);
+		if (!ret)
+			session->charge_restore = false;
+		return ret;
+	}
 	if (session->igpu_restore)
 		return mcc_set_igpu_eco(mdev, false);
 	if (session->input_restore)
@@ -2474,6 +2627,7 @@ static long mcc_ioctl(struct file *file, unsigned int command,
 	struct mcc_charge_diagnostics charge_diagnostics;
 	struct mcc_raw_state initial;
 	enum {
+		MCC_WRITE_CHARGE_TARGET,
 		MCC_WRITE_CUSTOM,
 		MCC_WRITE_FIXED_PROFILE_EC,
 		MCC_WRITE_FAN_BOOST,
@@ -2481,6 +2635,7 @@ static long mcc_ioctl(struct file *file, unsigned int command,
 		MCC_WRITE_RESTORE_DEFAULT_FAN,
 		MCC_WRITE_INPUT_KEY_STATE,
 	} operation;
+	u32 charge_target = 0;
 	bool initial_input_value = false;
 	u8 initial_fan_command;
 	u8 project_id;
@@ -2667,6 +2822,13 @@ static long mcc_ioctl(struct file *file, unsigned int command,
 		ret = mcc_start_igpu_eco_test(mdev, session);
 		mutex_unlock(&mdev->lock);
 		return ret;
+	case MCC_IOC_TRIAL_CHARGE_TARGET:
+		if (copy_from_user(&charge_target, user_arg, sizeof(charge_target)))
+			return -EFAULT;
+		if (charge_target < 40 || charge_target > 99)
+			return -EINVAL;
+		operation = MCC_WRITE_CHARGE_TARGET;
+		break;
 	case MCC_IOC_SET_INPUT_KEY_STATE:
 		if (copy_from_user(&input_key_request, user_arg,
 				   sizeof(input_key_request)))
@@ -2713,6 +2875,35 @@ static long mcc_ioctl(struct file *file, unsigned int command,
 		goto unlock;
 	}
 	if (mdev->owner && mdev->owner != session) {
+		ret = -EBUSY;
+		goto unlock;
+	}
+	if (operation == MCC_WRITE_CHARGE_TARGET) {
+		u8 raw;
+
+		if (mdev->owner || project_id != MCC_EXPECTED_PROJECT_ID) {
+			ret = mdev->owner ? -EBUSY : -EKEYREJECTED;
+			goto unlock;
+		}
+		ret = mcc_ec_read(mdev, EC_CHARGE_UPPER, &raw);
+		if (ret)
+			goto unlock;
+		if ((raw & 0x7f) > 100) {
+			ret = -EPROTO;
+			goto unlock;
+		}
+		session->original_charge_target = raw & 0x7f;
+		session->charge_restore = true;
+		session->restore_valid = true;
+		mdev->owner = session;
+		ret = mcc_charge_target_write(mdev, raw, charge_target);
+		session->restore_forced = !!ret;
+		session->last_heartbeat = jiffies;
+		mod_delayed_work(system_wq, &mdev->lease_work,
+				 ret ? 0 : MCC_LEASE_INTERVAL);
+		goto unlock;
+	}
+	if (session->charge_restore) {
 		ret = -EBUSY;
 		goto unlock;
 	}
@@ -3107,6 +3298,13 @@ static int mcc_probe(struct platform_device *pdev)
 	if (ret)
 		goto deregister_misc;
 
+	if (enable_daily_controls) {
+		mdev->battery_hook.name = "Mechrevo MRO57 charge threshold";
+		mdev->battery_hook.add_battery = mcc_battery_add;
+		mdev->battery_hook.remove_battery = mcc_battery_remove;
+		battery_hook_register(&mdev->battery_hook);
+	}
+
 	dev_info(dev, "registered read-mostly backend; writes %s\n",
 		 allow_unsafe_writes ? "EXPERIMENTALLY ENABLED" : "disabled");
 	return 0;
@@ -3128,6 +3326,8 @@ static void mcc_remove(struct platform_device *pdev)
 	struct mcc_session *detached_owner = NULL;
 	int screen_flip_ret;
 
+	if (enable_daily_controls)
+		battery_hook_unregister(&mdev->battery_hook);
 	mutex_lock(&mdev->lock);
 	mdev->screen_flip_ready = false;
 	mdev->screen_flip_validation_done = true;

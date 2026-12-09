@@ -1,10 +1,12 @@
 pkgbase = mechrevo-control-center
 	pkgdesc = Unified Mechrevo control center, profile synchronization, and ITE8291 keyboard owner
 	pkgver = 0.2.0
-	pkgrel = 39
+	pkgrel = 44
 	install = mechrevo-control-center.install
 	arch = x86_64
-	license = custom
+	license = GPL-3.0-only
+	license = Apache-2.0
+	license = LicenseRef-OEM-Color-Profiles
 	makedepends = go
 	makedepends = pkgconf
 	depends = acpi_call-dkms

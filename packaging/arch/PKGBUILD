@@ -5,7 +5,7 @@ pkgver="$(<"${_project_root}/VERSION")"
 pkgrel="$(<"${_project_root}/BUILD_NUMBER")"
 pkgdesc="Unified Mechrevo control center, profile synchronization, and ITE8291 keyboard owner"
 arch=('x86_64')
-license=('custom')
+license=('GPL-3.0-only' 'Apache-2.0' 'LicenseRef-OEM-Color-Profiles')
 depends=(
   'acpi_call-dkms'
   'clang'

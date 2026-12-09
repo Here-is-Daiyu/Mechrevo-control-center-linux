@@ -1,10 +1,10 @@
 pkgbase = mechrevo-control-center-previews
 	pkgdesc = Optional five-second hardware preview permissions for Mechrevo Control Center
 	pkgver = 0.2.0
-	pkgrel = 39
+	pkgrel = 44
 	arch = any
-	license = custom
-	depends = mechrevo-control-center=0.2.0-39
+	license = GPL-3.0-only
+	depends = mechrevo-control-center=0.2.0-44
 	depends = polkit
 	conflicts = mechrevo-control-center-controls
 	options = !debug

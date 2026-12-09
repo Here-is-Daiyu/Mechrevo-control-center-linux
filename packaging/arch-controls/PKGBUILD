@@ -5,7 +5,7 @@ pkgver="$(<"${_project_root}/VERSION")"
 pkgrel="$(<"${_project_root}/BUILD_NUMBER")"
 pkgdesc="Daily input, lighting, performance and power controls for Mechrevo Control Center"
 arch=('x86_64')
-license=('custom' 'LGPL-3.0-only' 'GPL-2.0-only')
+license=('GPL-3.0-only' 'LGPL-3.0-only' 'GPL-2.0-only')
 depends=("mechrevo-control-center=${pkgver}-${pkgrel}" 'polkit' 'pciutils')
 conflicts=('mechrevo-control-center-previews')
 options=('!debug' '!strip')
