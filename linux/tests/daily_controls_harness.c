@@ -88,6 +88,7 @@ static int mcc_read_igpu_eco_state(struct mcc_device *m, struct mcc_igpu_eco_sta
 static int mcc_set_igpu_eco(struct mcc_device *m, bool enabled) {
     assert(m->lock && !enabled); ++writes; mux_power = 0xaa; return mux_error;
 }
+static int mcc_restore_default_fan(struct mcc_device *m) { assert(m->lock); return 0; }
 #include "../kernel/mechrevo_daily_controls.h"
 static struct mcc_device device;
 static struct mcc_session session = { &device };

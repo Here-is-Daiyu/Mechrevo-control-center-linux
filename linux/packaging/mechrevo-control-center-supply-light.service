@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply AC and battery brightness through the Mechrevo keyboard owner
+PartOf=mechrevo-control-center-keyboard.service graphical-session.target
+After=mechrevo-control-center-keyboard.service
+
+[Service]
+Environment=PYTHONPATH=/usr/lib/mechrevo-control-center/userspace
+ExecStart=/usr/bin/python3 -m mechrevo_cc.supply_policy
+NoNewPrivileges=yes
+Restart=on-failure

@@ -1,6 +1,7 @@
 [Unit]
 Description=Mechrevo Control Center per-user keyboard HID owner
 Documentation=file:/usr/share/doc/mechrevo-control-center/README.md
+Wants=mechrevo-control-center-supply-light.service
 PartOf=graphical-session.target
 After=graphical-session-pre.target
 

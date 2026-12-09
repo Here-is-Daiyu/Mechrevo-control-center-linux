@@ -41,6 +41,7 @@
 #define MCC_SUPPORT_IGPU_ECO_WRITE		(1U << 15)
 #define MCC_SUPPORT_ADPT_READ (1U << 25)
 #define MCC_SUPPORT_DXDB_READ (1U << 26)
+#define MCC_SUPPORT_DAILY_FAN_RESTORE (1U << 27)
 #define MCC_SUPPORT_WEBCAM (1U << 24)
 #define MCC_SUPPORT_UNSAFE_WRITES	(1U << 31)
 
@@ -305,6 +306,7 @@ struct mcc_daily_power_request {
 
 #define MCC_IOC_SET_WEBCAM _IOW(MCC_IOC_MAGIC, 0x11, struct mcc_daily_input_request)
 
+#define MCC_IOC_RESTORE_DAILY_FAN _IO(MCC_IOC_MAGIC, 0x13)
 #define MCC_IOC_TRIAL_CHARGE_TARGET _IOW(MCC_IOC_MAGIC, 0x12, __u32)
 
 #endif

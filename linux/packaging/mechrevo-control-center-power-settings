@@ -2,6 +2,7 @@
 """Authorized, fixed-scope audio boot and BAT0 settings."""
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -116,7 +117,17 @@ def main():
         if ((dmi / "board_name").read_text().strip() != "CANGLONG Series-X6xR55xY"
                 or (dmi / "bios_version").read_text().strip() != "N.1.40MRO57"):
             raise ValueError("当前机型或 BIOS 不匹配")
-        if args == ["audio-install"]:
+        if args == ["restore-fan"]:
+            sys.path.insert(0, "/usr/lib/mechrevo-control-center/userspace")
+            from mechrevo_cc.backend import Backend
+            with Backend(writable=True) as backend:
+                backend.restore_daily_fan()
+        elif len(args) == 2 and args[0] == "supply":
+            sys.path.insert(0, "/usr/lib/mechrevo-control-center/userspace")
+            from mechrevo_cc.supply_policy import CONFIG, validate
+            rules = validate(json.loads(args[1]))
+            save(CONFIG, (json.dumps(rules) + "\n").encode())
+        elif args == ["audio-install"]:
             audio(True)
         elif len(args) == 4 and args[0] == "charge":
             charge(*args[1:])

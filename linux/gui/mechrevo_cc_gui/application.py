@@ -554,6 +554,8 @@ class PerformancePage(CapabilityPage):
         self.add(mapping)
         self.add(PerformanceTelemetryGroup(model))
         self.add(CurveOptimizerGroup(model))
+        from .custom_editor import CustomEditor
+        self.add(CustomEditor())
 
         submodes = Adw.PreferencesGroup(title="狂暴子模式", description="本机尚未开放切换。")
         for title in ("高能狂暴", "静音狂暴"):
@@ -563,8 +565,7 @@ class PerformancePage(CapabilityPage):
         self.add_section("系统电源策略", ("software_performance_profile",))
         self.add_section("自定义模式参数", ("custom_cpu_power", "custom_gpu_ctgp_dynamic_boost", "custom_fan_curve"),
             description="固件接收功耗命令后可能清零。实际读数见上方。")
-        self.add_section("风扇维护", ("restore_default_fan",),
-            description="恢复默认风扇策略目前仅提供诊断里的短时预览。")
+
 
 
 def _desktop_panel(panel, title, subtitle):
@@ -611,6 +612,8 @@ class PowerPage(CapabilityPage):
         from .power_settings import ChargeGroup
         self.add(BatteryStatusGroup(model))
         self.add(ChargeGroup())
+        from .supply_page import SupplyGroup
+        self.add(SupplyGroup())
         self.add_section("电池养护", ("battery_three_modes",),
                          description="查看固件报告的养护档位。")
         controls = Adw.PreferencesGroup(title="关机与来电")

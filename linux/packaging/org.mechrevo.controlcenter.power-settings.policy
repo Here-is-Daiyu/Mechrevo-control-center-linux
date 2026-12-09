@@ -33,4 +33,26 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/mechrevo-control-center-power-settings</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">charge</annotate>
   </action>
+  <action id="org.mechrevo.controlcenter.supply">
+    <description>设置插电和电池偏好</description>
+    <message>设置插电和电池偏好需要管理员认证</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/mechrevo-control-center-power-settings</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">supply</annotate>
+  </action>
+  <action id="org.mechrevo.controlcenter.restore-fan">
+    <description>恢复当前档位的本机默认风扇表</description>
+    <message>恢复当前档位的本机默认风扇表需要管理员认证</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/mechrevo-control-center-power-settings</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">restore-fan</annotate>
+  </action>
 </policyconfig>

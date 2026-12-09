@@ -18,7 +18,7 @@ from .backend import (
     SUPPORT_IGPU_ECO_WRITE,
     SUPPORT_INPUT_KEY_STATE,
     SUPPORT_INPUT_KEY_WRITE,
-    SUPPORT_DAILY_CONTROLS,
+    SUPPORT_DAILY_CONTROLS, SUPPORT_DAILY_FAN_RESTORE,
     SUPPORT_DAILY_PERFORMANCE,
     SUPPORT_DAILY_POWER,
     SUPPORT_USB_CHARGER_READ,
@@ -645,7 +645,8 @@ def feature_matrix(machine: dict[str, Any], backend: dict[str, Any],
         "fan_boost": "daily-commit-kernel-ready-query-settings-service" if daily_performance_ready else
         "experimental-lease-missing-oem-auto-revocation"
         if writes else "read-only" if platform_read else "unavailable",
-        "restore_default_fan": "experimental-lease"
+        "restore_default_fan": "daily-kernel-ready" if daily_kernel_ready and (
+            int(igpu_snapshot.get("supported", 0)) & SUPPORT_DAILY_FAN_RESTORE) else "experimental-lease"
         if writes else "write-gated" if platform_read else "unavailable",
         "mux": (
             "next-boot-controls-installed" if machine.get("exact_match") and

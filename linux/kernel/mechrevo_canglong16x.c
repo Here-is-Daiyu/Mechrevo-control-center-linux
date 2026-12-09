@@ -1673,7 +1673,7 @@ static int mcc_read_snapshot(struct mcc_device *mdev,
 	if (enable_daily_controls && !mdev->daily_blocked &&
 	    project_id == MCC_EXPECTED_PROJECT_ID)
 		snapshot->supported |= MCC_SUPPORT_DAILY_CONTROLS |
-				       MCC_SUPPORT_DAILY_PERFORMANCE |
+				       MCC_SUPPORT_DAILY_PERFORMANCE | MCC_SUPPORT_DAILY_FAN_RESTORE |
 				       MCC_SUPPORT_DAILY_POWER | MCC_SUPPORT_WEBCAM |
 				       MCC_SUPPORT_MUX_WAKE_DGPU;
 
@@ -2644,7 +2644,8 @@ static long mcc_ioctl(struct file *file, unsigned int command,
 	if (_IOC_TYPE(command) != MCC_IOC_MAGIC)
 		return -ENOTTY;
 
-	if (command == MCC_IOC_SET_WEBCAM || command == MCC_IOC_SET_DAILY_INPUT ||
+	if (command == MCC_IOC_RESTORE_DAILY_FAN ||
+	    command == MCC_IOC_SET_WEBCAM || command == MCC_IOC_SET_DAILY_INPUT ||
 	    command == MCC_IOC_SET_DAILY_LOGO ||
 	    command == MCC_IOC_SET_DAILY_PERFORMANCE ||
 	    command == MCC_IOC_SET_DAILY_POWER ||

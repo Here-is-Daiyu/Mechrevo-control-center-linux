@@ -191,10 +191,10 @@ CAPABILITY_DEFINITIONS: dict[str, CapabilityDefinition] = {
     ),
     "restore_default_fan": _definition(
         "validated",
-        "guarded-cli",
+        "integrated",
         _NAMED_EC,
         "current-mode default table restoration and 94-byte read-back",
-        "retain the validated local default tables; implement a separate persistent restoration operation",
+        "daily ioctl restores the captured local runtime table with read-back; requires matched module",
         broker_operation="restore-default-fan",
     ),
     "lid_logo": _definition(

@@ -36,6 +36,7 @@ SUPPORT_DXDB_READ = 1 << 26
 SUPPORT_WEBCAM = 1 << 24
 SUPPORT_DAILY_CONTROLS = 1 << 19
 SUPPORT_DAILY_PERFORMANCE = 1 << 20
+SUPPORT_DAILY_FAN_RESTORE = 1 << 27
 SUPPORT_DAILY_POWER = 1 << 21
 SUPPORT_CHARGE_DIAGNOSTICS_READ = 1 << 22
 SUPPORT_MUX_WAKE_DGPU = 1 << 23
@@ -554,6 +555,9 @@ class Backend:
 
     def heartbeat(self) -> None:
         fcntl.ioctl(self._fd, MCC_IOC_HEARTBEAT)
+
+    def restore_daily_fan(self) -> None:
+        fcntl.ioctl(self._fd, _ioc(0, 0xB7, 0x13, 0))
 
     def end_lease(self) -> None:
         fcntl.ioctl(self._fd, MCC_IOC_END_LEASE)

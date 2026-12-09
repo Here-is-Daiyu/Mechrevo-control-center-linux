@@ -127,6 +127,11 @@ class DailyTasks:
     def submit(self, sender, request_id, operation, raw):
         return self._submit(sender, request_id, operation, raw)
 
+    def submit_supply_mode(self, sender, state):
+        from .supply_policy import SupplyAuthorization
+        return self._submit(sender, uuid.uuid4().hex, "fixed-mode",
+                            json.dumps({"mode": state[1]}), SupplyAuthorization(state))
+
     def submit_lock_logo_off(self, sender, authorizer):
         """Broker-internal fixed action, sharing manual settings' single flight.
 

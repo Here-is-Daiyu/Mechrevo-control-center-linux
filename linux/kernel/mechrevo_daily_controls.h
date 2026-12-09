@@ -295,7 +295,10 @@ static long mcc_daily_ioctl(struct file *file, unsigned int command,
 	u8 project_id;
 	int ret;
 
-	if (command == MCC_IOC_SET_DAILY_INPUT || command == MCC_IOC_SET_WEBCAM) {
+	if (command == MCC_IOC_RESTORE_DAILY_FAN) {
+		if (user_arg)
+			return -EINVAL;
+	} else if (command == MCC_IOC_SET_DAILY_INPUT || command == MCC_IOC_SET_WEBCAM) {
 		if (copy_from_user(&input, user_arg, sizeof(input)))
 			return -EFAULT;
 		if (input.api_version != MCC_API_VERSION)
@@ -362,7 +365,11 @@ static long mcc_daily_ioctl(struct file *file, unsigned int command,
 		if (!ret && project_id != MCC_EXPECTED_PROJECT_ID)
 			ret = -EKEYREJECTED;
 		if (!ret) {
-			if (command == MCC_IOC_SET_WEBCAM)
+			if (command == MCC_IOC_RESTORE_DAILY_FAN) {
+				ret = mcc_restore_default_fan(mdev);
+				if (ret == -EUCLEAN)
+					mdev->daily_blocked = true;
+			} else if (command == MCC_IOC_SET_WEBCAM)
 				ret = mcc_set_webcam(mdev, &input);
 			else if (command == MCC_IOC_SET_DAILY_INPUT)
 				ret = mcc_daily_input(mdev, &input);

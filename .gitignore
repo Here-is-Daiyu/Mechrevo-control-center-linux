@@ -1,12 +1,14 @@
 __pycache__/
 *.py[cod]
-*.o
-*.ko
-*.mod
-*.mod.c
-.*.cmd
-Module.symvers
-modules.order
+# 内核模块构建产物（范围限定在 linux/kernel，避免误伤 Go 的 go.mod）
+/linux/kernel/*.o
+/linux/kernel/*.ko
+/linux/kernel/*.mod
+/linux/kernel/*.mod.c
+/linux/kernel/.*.cmd
+/linux/kernel/Module.symvers
+/linux/kernel/modules.order
+/linux/kernel/.module-common.o
 /packaging/arch*/pkg/
 /packaging/arch*/src/
 *.pkg.tar.zst
