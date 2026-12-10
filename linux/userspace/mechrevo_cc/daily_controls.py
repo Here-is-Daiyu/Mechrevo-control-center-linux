@@ -10,7 +10,8 @@ from .backend import (Backend, snapshot_dict, SUPPORT_WEBCAM, SUPPORT_DAILY_CONT
                       SUPPORT_DAILY_PERFORMANCE, SUPPORT_DAILY_POWER, SUPPORT_USB_CHARGER_READ,
                       SUPPORT_AC_RECOVERY_READ, DAILY_POWER_USB_CHARGER, DAILY_POWER_AC_RECOVERY,
                       INPUT_WIN_KEY_LOCKED, INPUT_FN_KEY_ENABLED)
-from .logo_preview import LogoPreviewRequest, PreviewError, require_not_cancelled
+from .logo_preview import LogoPreviewRequest
+from .task_validation import TaskError, require_not_cancelled
 from .preview_requests import PreviewRequest, OPERATIONS as PREVIEW_OPERATIONS, parse_argument_object
 from .preview_native import lease_state
 from .profile import LOGO_EFFECT_VALUES, LOGO_BREATHING_COLORS, logo_color_raw
@@ -38,16 +39,16 @@ class DailyRequest(PreviewRequest):
     @classmethod
     def parse(cls, operation, raw):
         if operation not in OPERATIONS:
-            raise PreviewError("unsupported-operation", "此功能没有日常设置入口")
+            raise TaskError("unsupported-operation", "此功能没有日常设置入口")
         if operation == "custom-profile-map":
             args = parse_argument_object(raw)
             if set(args) != {"custom_profile"} or args["custom_profile"] not in CUSTOM_PROFILES:
-                raise PreviewError("invalid-argument", "请选择有效的 Linux 电源方案")
+                raise TaskError("invalid-argument", "请选择有效的 Linux 电源方案")
             return cls(operation, json.dumps(args, sort_keys=True, separators=(",", ":")))
         if operation in POWER_OPERATIONS or operation in ("logo-on-lock", "profile-follow", "webcam"):
             args = parse_argument_object(raw)
             if set(args) != {"enabled"} or type(args["enabled"]) is not bool:
-                raise PreviewError("invalid-argument", "expected exactly one boolean: enabled")
+                raise TaskError("invalid-argument", "expected exactly one boolean: enabled")
             return cls(operation, json.dumps(args, sort_keys=True, separators=(",", ":")))
         return super().parse(operation, raw)
 
@@ -56,7 +57,7 @@ class DailyRequest(PreviewRequest):
         return POLICY_ACTIONS[self.operation]
 
 
-class DailyError(PreviewError):
+class DailyError(TaskError):
     def __init__(self, code, message, *, attempted=False, uncertain=False):
         super().__init__(code, message)
         self.attempted = attempted

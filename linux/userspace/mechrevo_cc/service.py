@@ -11,6 +11,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib
 
+from .dbus_endpoints import BUS_NAME, OBJECT_PATH
 from .readonly_contract import ReadonlyContract, encode_response
 from .profile_sync import ProfileSyncWorker
 from .performance_evidence import PerformanceEvidence
@@ -19,8 +20,6 @@ from .status import collect_status
 from .status_cache import StatusCache
 
 
-BUS_NAME = "org.mechrevo.ControlCenter1"
-OBJECT_PATH = "/org/mechrevo/ControlCenter1"
 INTERFACE_NAME = "org.mechrevo.ControlCenter1"
 INTROSPECTION_XML = f"""
 <node>

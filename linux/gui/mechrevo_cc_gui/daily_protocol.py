@@ -2,22 +2,12 @@
 import json
 import re
 from mechrevo_cc.daily_controls import DailyRequest, OPERATIONS, target_matches
-from mechrevo_cc.logo_preview import REQUEST_ID, require_sender
 from mechrevo_cc.daily_tasks import PHASES
-from .preview_protocol import PreviewCallError, PreviewReplyContract
+from .task_protocol import TaskReplyContract
 
 
-class DailyReplyContract(PreviewReplyContract):
-    def begin(self, sender, request_id, operation, raw):
-        if not self.can_reconnect:
-            raise PreviewCallError("上一设置结果尚未确认", outcome_unknown=False)
-        if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
-            raise PreviewCallError("请求标识无效", outcome_unknown=False)
-        require_sender(sender)
-        request = DailyRequest.parse(operation, raw)
-        self.request, self.request_id, self.sender = request, request_id, sender
-        self.record = None
-        self.pending = True
+class DailyReplyContract(TaskReplyContract):
+    request_type = DailyRequest
 
     @staticmethod
     def _status(result):

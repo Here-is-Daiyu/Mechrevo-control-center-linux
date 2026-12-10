@@ -13,7 +13,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from .logo_preview import PreviewError, require_not_cancelled
+from .task_validation import TaskError, require_not_cancelled
 from .profile import LOGO_BREATHING_COLORS, logo_color_raw
 
 LOGO_FIELDS = ("logo_effect", "logo_brightness", "logo_red_raw", "logo_green_raw",
@@ -96,7 +96,7 @@ class _LockAuthorizer:
         if (uid != self.session[1] or not self.policy.enabled or self.policy.stop.is_set()
                 or self.generation != self.policy.generation
                 or self.policy.sessions.read().get(self.session) is not True):
-            raise PreviewError("cancelled", "锁屏状态或自动关灯策略已变化")
+            raise TaskError("cancelled", "锁屏状态或自动关灯策略已变化")
         require_not_cancelled(cancel)
 
 
@@ -114,12 +114,12 @@ class _RestoreAuthorizer(_LockAuthorizer):
                 or self.generation != self.policy.generation
                 or sessions.get(self.session) is not False or any(sessions.values())
                 or self.tasks.logo_revision != self.saved["revision"]):
-            raise PreviewError("cancelled", "会话、锁屏策略或 Logo 设置已变化，取消恢复")
+            raise TaskError("cancelled", "会话、锁屏策略或 Logo 设置已变化，取消恢复")
         require_not_cancelled(cancel)
 
     def check_snapshot(self, before):
         if logo_signature(before) != self.saved["off"]:
-            raise PreviewError("cancelled", "Logo 已被更改，保留当前状态")
+            raise TaskError("cancelled", "Logo 已被更改，保留当前状态")
 
 
 class LogoLockPolicy:
@@ -223,7 +223,7 @@ class LogoLockPolicy:
             if saved and not locked and sessions.get(saved["session"]) is False:
                 try:
                     record = tasks.submit_unlock_logo_restore(sender, saved["raw"], _RestoreAuthorizer(self, saved, tasks))
-                except PreviewError as error:
+                except TaskError as error:
                     if error.code == "busy": return
                     raise
                 with self.lock:
@@ -238,7 +238,7 @@ class LogoLockPolicy:
                     if not self.enabled or self.stop.is_set(): return
                 try:
                     record = tasks.submit_lock_logo_off(sender, _LockAuthorizer(self, session))
-                except PreviewError as error:
+                except TaskError as error:
                     if error.code == "busy":
                         return  # Retry admission on the next scan while still locked.
                     raise

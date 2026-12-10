@@ -8,51 +8,22 @@ The production read-only service does not wire this M1a boundary yet.
 from __future__ import annotations
 
 import json
-import re
 import threading
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from .task_validation import (
+    MAX_ARGUMENT_BYTES, REQUEST_ID, UNIQUE_SENDER, TaskError as PreviewError,
+    _invalid_constant, _object, require_not_cancelled, require_sender,
+)
 from .hardware_lease import LeaseBusyError, LeaseClosedError, LeaseCoordinator
 from .profile import LOGO_BREATHING_COLORS, ProfileError, WireWrite, lid_logo_wire_plan
 
 
 PREVIEW_SECONDS = 5
 POLKIT_ACTION = "org.mechrevo.controlcenter.preview-logo"
-MAX_ARGUMENT_BYTES = 4096
-REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z")
-UNIQUE_SENDER = re.compile(r":[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+\Z")
-
-
-class PreviewError(ValueError):
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-
-
-def require_sender(sender: str) -> None:
-    if not isinstance(sender, str) or len(sender) > 255 or not UNIQUE_SENDER.fullmatch(sender):
-        raise PreviewError("invalid-sender", "a D-Bus unique sender name is required")
-
-
-def require_not_cancelled(cancel: threading.Event) -> None:
-    if cancel.is_set():
-        raise PreviewError("cancelled", "Logo preview admission was cancelled")
-
-
-def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise PreviewError("invalid-json", f"duplicate argument: {key}")
-        result[key] = value
-    return result
-
-
-def _invalid_constant(value: str) -> None:
-    raise PreviewError("invalid-json", f"non-finite JSON number: {value}")
 
 
 @dataclass(frozen=True)

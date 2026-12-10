@@ -22,22 +22,9 @@
 
 ## 架构
 
-```
-┌───────────────────────────────┐
-│  GUI  mechrevo_cc_gui          │  用户会话，GTK4 / libadwaita
-│  (org.mechrevo.ControlCenter)  │  只读状态走 D-Bus，写入走受控协议
-└───────────────┬───────────────┘
-                │ system D-Bus: org.mechrevo.ControlCenter1
-┌───────────────▼───────────────┐
-│  系统服务 mechrevo-control-center.service (root) │
-│  python -m mechrevo_cc.service --bus system      │
-└───┬───────────────┬───────────────┬─────────────┘
-    │               │               │
-┌───▼────────┐ ┌────▼─────────┐ ┌───▼──────────────┐
-│ 内核模块    │ │ keyboardd    │ │ ryzenadj (CO)    │
-│ /dev + uapi │ │ ITE8291 键盘灯│ │ PBO / 曲线优化   │
-└────────────┘ └──────────────┘ └──────────────────┘
-```
+GTK 通过系统 D-Bus 访问 Python broker。日常设置与限时硬件预览共用任务传输层，按调用者查询、取消任务并接收回执。两类操作各自校验参数和终态。事务日志共用私有目录检查和原子写入，日常设置保留最近一次事务，预览按操作 ID 保留历史。
+
+键盘灯使用独立的用户会话路径。GTK 通过私有 Unix socket 向 Go keyboardd 提交具名操作，由 keyboardd 串行访问 ITE8291。开机欢迎灯效也经过这个入口。
 
 - **GUI**：`linux/gui/mechrevo_cc_gui`，由 `/usr/bin/mechrevo-control-center` 启动，桌面条目 `org.mechrevo.ControlCenter.desktop`。
 - **系统服务**：`linux/userspace/mechrevo_cc`，以 root 运行，提供只读状态与日用控制的 D-Bus 接口。

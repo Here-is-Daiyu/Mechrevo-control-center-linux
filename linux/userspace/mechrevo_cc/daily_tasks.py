@@ -3,15 +3,15 @@ from __future__ import annotations
 
 import copy
 import json
-import os
-import stat
 import threading
 import time
 import uuid
 from pathlib import Path
 
+from .task_journal import ensure_private_directory, read_receipt, save_receipt
+
 from .daily_controls import DailyRequest, DailyError, OPERATIONS
-from .logo_preview import PreviewError, REQUEST_ID, require_sender, require_not_cancelled, _object, _invalid_constant
+from .task_validation import TaskError, REQUEST_ID, require_sender, require_not_cancelled
 
 PHASES = ("authorizing", "preflight", "applying", "finished")
 
@@ -45,41 +45,19 @@ class DailyAudit:
     """
     def __init__(self, directory: Path):
         self.directory = directory
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        info = directory.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise PermissionError("daily journal directory must be private and owned by the service")
+        ensure_private_directory(directory)
         self.path = directory / "latest.json"
 
     def load(self):
         try:
-            info = self.path.lstat()
+            record = read_receipt(self.path)
         except FileNotFoundError:
             return None
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or
-                info.st_mode & 0o077 or info.st_size > 262144):
-            raise PermissionError("unsafe daily journal")
-        return validate_record(json.loads(self.path.read_text(), object_pairs_hook=_object,
-                                          parse_constant=_invalid_constant))
+        return validate_record(record)
 
     def save(self, record):
         validate_record(record)
-        temporary = self.directory / (".latest-" + uuid.uuid4().hex)
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        try:
-            with os.fdopen(fd, "w") as stream:
-                json.dump(record, stream, ensure_ascii=False, sort_keys=True)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.path)
-            parent = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(parent)
-            finally:
-                os.close(parent)
-        finally:
-            temporary.unlink(missing_ok=True)
+        save_receipt(self.path, record)
 
 
 class DailyTasks:
@@ -147,15 +125,15 @@ class DailyTasks:
     def _submit(self, sender, request_id, operation, raw, authorizer=None):
         require_sender(sender)
         if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
-            raise PreviewError("invalid-request-id", "request ID must be a short ASCII identifier")
+            raise TaskError("invalid-request-id", "request ID must be a short ASCII identifier")
         request = DailyRequest.parse(operation, raw)
         with self.lock:
             if self.closed or self.blocker:
-                raise PreviewError("unavailable", self.blocker or "日常控制已关闭")
+                raise TaskError("unavailable", self.blocker or "日常控制已关闭")
             if (sender, request_id) in self.requests:
-                raise PreviewError("duplicate-request", "请求已接纳，请查询Find；不会重复执行")
+                raise TaskError("duplicate-request", "请求已接纳，请查询Find；不会重复执行")
             if self.active is not None:
-                raise PreviewError("busy", "另一设置正在处理，不排队执行")
+                raise TaskError("busy", "另一设置正在处理，不排队执行")
             # Only this caller's explicit next Start retires its old receipts.
             # Other clients cannot evict an unqueried result after a lost reply.
             for old, record in list(self.records.items()):
@@ -180,13 +158,13 @@ class DailyTasks:
             except Exception as error:
                 self.active = self.worker = self.cancel_event = None
                 self.records[identifier].update(phase="finished", error=str(error), outcome="not-started")
-                raise PreviewError("start-failed", str(error)) from error
+                raise TaskError("start-failed", str(error)) from error
             return copy.deepcopy(self.records[identifier])
 
     def _owned(self, sender, identifier):
         record = self.records.get(identifier)
         if record is None or record["sender"] != sender:
-            raise PreviewError("not-found", "本连接没有此设置任务，或旧结果已过期")
+            raise TaskError("not-found", "本连接没有此设置任务，或旧结果已过期")
         return record
 
     def get(self, sender, identifier):
@@ -253,7 +231,7 @@ class DailyTasks:
                 record = self.records[identifier]
                 if isinstance(error, DailyError):
                     record.update(apply_attempted=error.attempted, recovery_unconfirmed=error.uncertain)
-                elif isinstance(error, PreviewError) and error.code == "cancelled":
+                elif isinstance(error, TaskError) and error.code == "cancelled":
                     record["recovery_unconfirmed"] = False  # cancellation is only raised before ioctl
                 record.update(error=str(error), error_code=getattr(error, "code", "execution-failed"),
                               outcome="unknown" if record["recovery_unconfirmed"] else "not-committed")

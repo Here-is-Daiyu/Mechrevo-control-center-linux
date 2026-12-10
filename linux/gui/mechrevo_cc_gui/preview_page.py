@@ -9,7 +9,7 @@ from mechrevo_cc.logo_preview import PreviewError
 from mechrevo_cc.validation_profiles import validation_variant_names
 from mechrevo_cc.profile_sync_policy import CUSTOM_PROFILES
 from .daily_page import CUSTOM_PROFILE_LABELS
-from .preview_protocol import PreviewCallError
+from .task_protocol import TaskCallError
 
 PHASES = {"authorizing": "等待授权", "preflight": "正在检查条件", "executing": "正在准备事务", "applying": "正在应用",
           "active": "五秒预览中", "restoring": "正在确认恢复", "finished": "已结束"}
@@ -248,7 +248,7 @@ class PreviewPage(Adw.PreferencesPage):
         try:
             threading.Thread(target=worker, name="preview-client", daemon=True).start()
         except Exception as error:
-            finish(None, PreviewCallError(str(error), outcome_unknown=False))
+            finish(None, TaskCallError(str(error), outcome_unknown=False))
 
     def _start(self):
         if not self.start.get_sensitive():

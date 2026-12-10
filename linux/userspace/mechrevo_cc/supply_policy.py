@@ -5,7 +5,7 @@ import threading
 import time
 from pathlib import Path
 
-from .logo_preview import PreviewError, require_not_cancelled
+from .task_validation import TaskError, require_not_cancelled
 
 CONFIG = Path("/etc/mechrevo-control-center/supply.json")
 ONLINE = Path("/sys/class/power_supply/AC0/online")
@@ -74,7 +74,7 @@ class SupplyAuthorization:
     def check_sender(self, sender, uid, cancel):
         require_not_cancelled(cancel)
         if uid != 0 or selection("mode") != self.state:
-            raise PreviewError("cancelled", "电源或偏好已改变")
+            raise TaskError("cancelled", "电源或偏好已改变")
 
 
 def keyboard_main():

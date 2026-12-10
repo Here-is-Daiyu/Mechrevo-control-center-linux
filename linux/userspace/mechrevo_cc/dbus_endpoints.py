@@ -1,0 +1,7 @@
+"""Public bus addresses shared by the broker and its clients."""
+BUS_NAME = "org.mechrevo.ControlCenter1"
+OBJECT_PATH = "/org/mechrevo/ControlCenter1"
+PREVIEW_INTERFACE = "org.mechrevo.ControlCenter.Preview1"
+PREVIEW_PATH = OBJECT_PATH + "/Preview"
+SETTINGS_INTERFACE = "org.mechrevo.ControlCenter.Settings1"
+SETTINGS_PATH = OBJECT_PATH + "/Settings"

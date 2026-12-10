@@ -3,25 +3,22 @@ from __future__ import annotations
 
 import copy
 import json
-import os
-import stat
 import threading
 import time
 import uuid
 from pathlib import Path
 
+from .task_journal import ensure_private_directory, read_receipt, save_receipt
+
 from .hardware_lease import LeaseCoordinator
-from .logo_preview import PreviewError, REQUEST_ID, require_sender, require_not_cancelled, _object, _invalid_constant
+from .task_validation import TaskError, REQUEST_ID, require_sender, require_not_cancelled
 from .preview_requests import PreviewRequest, OPERATIONS
 
 
 class PreviewAudit:
     def __init__(self, directory: Path):
         self.directory = directory
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        info = directory.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise PermissionError("preview audit directory must be private and owned by the service")
+        ensure_private_directory(directory)
 
     def load(self):
         records = []
@@ -29,12 +26,7 @@ class PreviewAudit:
         if len(paths) > 128:
             raise ValueError("preview audit history is full")
         for path in paths:
-            info = path.lstat()
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-                raise PermissionError("unsafe preview audit record")
-            if info.st_size > 262144:
-                raise ValueError("preview audit record exceeds limit")
-            record = json.loads(path.read_text(), object_pairs_hook=_object, parse_constant=_invalid_constant)
+            record = read_receipt(path)
             if (not isinstance(record, dict) or record.get("operation_id") != path.stem
                     or len(path.stem) != 32 or any(c not in "0123456789abcdef" for c in path.stem)
                     or not isinstance(record.get("sender"), str)
@@ -55,22 +47,7 @@ class PreviewAudit:
         operation_id = record["operation_id"]
         if len(operation_id) != 32 or any(c not in "0123456789abcdef" for c in operation_id):
             raise ValueError("invalid server operation ID")
-        temporary = self.directory / ("." + operation_id + "." + uuid.uuid4().hex)
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        try:
-            with os.fdopen(fd, "w") as stream:
-                json.dump(record, stream, ensure_ascii=False, sort_keys=True)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.directory / (operation_id + ".json"))
-            parent = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(parent)
-            finally:
-                os.close(parent)
-        finally:
-            temporary.unlink(missing_ok=True)
+        save_receipt(self.directory / (operation_id + ".json"), record)
 
 
 class PreviewTasks:
@@ -128,17 +105,17 @@ class PreviewTasks:
     def submit(self, sender, request_id, operation, raw):
         require_sender(sender)
         if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
-            raise PreviewError("invalid-request-id", "request ID must be a short ASCII identifier")
+            raise TaskError("invalid-request-id", "request ID must be a short ASCII identifier")
         request = PreviewRequest.parse(operation, raw)
         with self.lock:
             if self.closed or self.blocker:
-                raise PreviewError("unavailable", self.blocker or "preview service is closed")
+                raise TaskError("unavailable", self.blocker or "preview service is closed")
             if (sender, request_id) in self.requests:
-                raise PreviewError("duplicate-request", "query Find with this request ID; it will not be executed again")
+                raise TaskError("duplicate-request", "query Find with this request ID; it will not be executed again")
             if self.active is not None:
-                raise PreviewError("busy", "another preview is in progress; requests are not queued")
+                raise TaskError("busy", "another preview is in progress; requests are not queued")
             if len(self.records) >= 128:
-                raise PreviewError("history-full", "preview history is full; no IDs were evicted")
+                raise TaskError("history-full", "preview history is full; no IDs were evicted")
             identifier = uuid.uuid4().hex
             record = dict(operation_id=identifier, request_id=request_id, sender=sender, uid=None,
                           operation=operation, arguments=request.arguments, phase="authorizing",
@@ -156,13 +133,13 @@ class PreviewTasks:
                 self.worker = None
                 self.active = None
                 self.blocker = "preview could not start: " + str(error)
-                raise PreviewError("start-failed", self.blocker) from error
+                raise TaskError("start-failed", self.blocker) from error
             return copy.deepcopy(record)
 
     def _owned(self, sender, identifier):
         record = self.records.get(identifier)
         if record is None or identifier in self.archived or record["sender"] != sender:
-            raise PreviewError("not-found", "no preview owned by this sender")
+            raise TaskError("not-found", "no preview owned by this sender")
         return record
 
     def get(self, sender, identifier):
@@ -216,7 +193,7 @@ class PreviewTasks:
             authorizer = self.authorizer_factory(request.policy_action)
             uid = authorizer.authorize(self.records[identifier]["sender"], cancel)
             if type(uid) is not int or uid < 0:
-                raise PreviewError("invalid-identity", "invalid authorized UID")
+                raise TaskError("invalid-identity", "invalid authorized UID")
             with self.lock:
                 record = self.records[identifier]
                 record.update(uid=uid, phase="preflight")
@@ -224,7 +201,7 @@ class PreviewTasks:
             require_not_cancelled(cancel)
             preflight = self.native.preflight(request)
             if preflight.get("ready") is not True or preflight.get("blockers") != []:
-                raise PreviewError("preflight-blocked", str(preflight.get("blockers")))
+                raise TaskError("preflight-blocked", str(preflight.get("blockers")))
             authorizer.check_sender(record["sender"], uid, cancel)
             require_not_cancelled(cancel)
             with self.lock:

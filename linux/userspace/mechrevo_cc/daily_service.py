@@ -2,17 +2,15 @@
 import threading
 from pathlib import Path
 from .supply_policy import watch
-from .logo_preview import PreviewError
-from .preview_service import PreviewDbusService
+from .task_validation import TaskError
+from .task_service import TaskDbusService
+from .dbus_endpoints import SETTINGS_INTERFACE as INTERFACE, SETTINGS_PATH as PATH
 from .preview_authorization import PolkitDailyAuthorizer
 from .daily_controls import NativeDailyControls
 from .daily_tasks import DailyTasks, DailyAudit
 
-INTERFACE = "org.mechrevo.ControlCenter.Settings1"
-PATH = "/org/mechrevo/ControlCenter1/Settings"
 
-
-class DailyDbusService(PreviewDbusService):
+class DailyDbusService(TaskDbusService):
     def __init__(self, connection, *, tasks=None, profile_sync=None):
         self._supply_stop = threading.Event()
         self._supply_thread = None
@@ -22,9 +20,11 @@ class DailyDbusService(PreviewDbusService):
             directory = Path("/var/lib/mechrevo-control-center/settings")
             audit = DailyAudit(directory)
             self.lock_policy = LogoLockPolicy(directory / "lock-logo.json", LogindSessions(connection))
-        tasks = tasks or DailyTasks(
-            authorizer_factory=lambda action: PolkitDailyAuthorizer(connection, action),
-            native=NativeDailyControls(profile_sync=profile_sync, lock_policy=self.lock_policy), audit=audit)
+            tasks = DailyTasks(
+                authorizer_factory=lambda action: PolkitDailyAuthorizer(connection, action),
+                native=NativeDailyControls(profile_sync=profile_sync, lock_policy=self.lock_policy),
+                audit=audit,
+            )
         super().__init__(connection, tasks=tasks, path=PATH, interface=INTERFACE)
 
     def start_background_work(self):
@@ -38,7 +38,7 @@ class DailyDbusService(PreviewDbusService):
                     return False
                 try:
                     self.tasks.submit_supply_mode(sender, state)
-                except PreviewError as error:
+                except TaskError as error:
                     if error.code == "busy":
                         return False
                     raise
