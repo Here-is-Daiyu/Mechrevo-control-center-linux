@@ -286,6 +286,7 @@ struct mcc_device {
 	struct input_dev *screen_flip_input;
 	ktime_t webcam_next_trigger;
 	bool daily_blocked;
+	bool battery_eco_owned;
 	bool recovery_pin_held;
 	bool screen_flip_ap_owned;
 	bool screen_flip_ready;
@@ -2644,7 +2645,8 @@ static long mcc_ioctl(struct file *file, unsigned int command,
 	if (_IOC_TYPE(command) != MCC_IOC_MAGIC)
 		return -ENOTTY;
 
-	if (command == MCC_IOC_RESTORE_DAILY_FAN ||
+	if (command == MCC_IOC_BATTERY_ECO_OFF || command == MCC_IOC_RELEASE_BATTERY_ECO ||
+	    command == MCC_IOC_RESTORE_DAILY_FAN ||
 	    command == MCC_IOC_SET_WEBCAM || command == MCC_IOC_SET_DAILY_INPUT ||
 	    command == MCC_IOC_SET_DAILY_LOGO ||
 	    command == MCC_IOC_SET_DAILY_PERFORMANCE ||
@@ -3062,6 +3064,15 @@ static ssize_t lease_state_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(lease_state);
 
+static ssize_t battery_eco_owned_show(struct device *dev,
+                                      struct device_attribute *attr, char *buf)
+{
+	struct mcc_device *mdev = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n", READ_ONCE(mdev->battery_eco_owned));
+}
+static DEVICE_ATTR_RO(battery_eco_owned);
+
 static ssize_t daily_controls_state_show(struct device *dev,
 					 struct device_attribute *attr, char *buf)
 {
@@ -3224,6 +3235,7 @@ static struct attribute *mcc_attributes[] = {
 	&dev_attr_writes_enabled.attr,
 	&dev_attr_supported_machine.attr,
 	&dev_attr_lease_state.attr,
+	&dev_attr_battery_eco_owned.attr,
 	&dev_attr_daily_controls_state.attr,
 	&dev_attr_screen_flip_hotkey_state.attr,
 	&dev_attr_screen_flip_ap_present.attr,
@@ -3338,6 +3350,8 @@ static void mcc_remove(struct platform_device *pdev)
 
 	mutex_lock(&mdev->lock);
 	screen_flip_ret = mcc_screen_flip_gate_restore(mdev);
+	if (mdev->battery_eco_owned && mcc_set_igpu_eco(mdev, false))
+		dev_err(dev, "failed to restore battery Eco on removal\n");
 	if (mdev->owner && mdev->owner->restore_valid) {
 		if (mcc_restore_session(mdev, mdev->owner))
 			dev_crit(dev, "driver removal rollback failed\n");

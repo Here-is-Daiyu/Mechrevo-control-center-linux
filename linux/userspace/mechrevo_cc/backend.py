@@ -453,6 +453,10 @@ class Backend:
         request = IgpuEcoRequest(api_version=API_VERSION, target=int(enabled))
         fcntl.ioctl(self._fd, MCC_IOC_SET_IGPU_ECO, request, False)
 
+    def set_battery_eco(self, enabled: bool) -> None:
+        command = _ioc(0, 0xB7, 0x14 if enabled else 0x15, 0)
+        fcntl.ioctl(self._fd, command)
+
     def mux_wake_dgpu(self, expected_power_raw: int) -> None:
         if expected_power_raw not in (0x55, 0xaa):
             raise ValueError("MUX preparation requires a known dGPU power state")

@@ -273,6 +273,7 @@ def collect_igpu_eco_preflight(
     proc_root: Path = Path("/proc"),
     dev_root: Path = Path("/dev"),
     euid: int | None = None,
+    battery_policy: bool = False,
 ) -> dict[str, Any]:
     if resolved_target not in ("on", "off"):
         raise IgpuEcoPlanError(f"unknown resolved iGPU Eco target: {resolved_target}")
@@ -323,11 +324,19 @@ def collect_igpu_eco_preflight(
         gpu["driver"] != "nvidia" for gpu in gpu_records
     ):
         blockers.append("the NVIDIA display function is not bound to the nvidia driver")
-    if resolved_target == "on" and any(
-        gpu["runtime_status"] != "active" or gpu["power_state"] != "D0"
-        for gpu in gpu_records
-    ):
-        blockers.append("the NVIDIA GPU has no active D0 baseline for the Eco test")
+    if resolved_target == "on":
+        for gpu in gpu_records:
+            active = gpu["runtime_status"] == "active" and gpu["power_state"] == "D0"
+            asleep = gpu["runtime_status"] == "suspended" and gpu["power_state"] == "D3cold"
+            if not active and not (battery_policy and asleep):
+                blockers.append("the NVIDIA GPU has no active D0 baseline for the Eco test")
+            if battery_policy:
+                cards = [name for name in gpu["drm_nodes"] if re.fullmatch(r"card[0-9]+", name)]
+                if not cards or any(
+                    _read(connector / "status") != "disconnected"
+                    for card in cards for connector in (sys_root / "class/drm").glob(f"{card}-*")
+                ):
+                    blockers.append("dGPU display route is active or unknown")
     if resolved_target == "off" and len(gpu_records) > 1:
         blockers.append(
             f"expected at most one NVIDIA display-class PCI function; found {len(gpu_records)}"

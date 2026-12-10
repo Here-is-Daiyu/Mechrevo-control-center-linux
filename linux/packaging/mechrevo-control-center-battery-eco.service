@@ -1,0 +1,21 @@
+[Unit]
+Description=Mechrevo hybrid graphics battery Eco policy
+PartOf=mechrevo-control-center.service
+After=systemd-modules-load.service
+
+[Service]
+Environment=PYTHONPATH=/usr/lib/mechrevo-control-center/userspace
+ExecStart=/usr/bin/python3 -m mechrevo_cc.battery_eco
+Restart=on-failure
+RestartSec=2
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_SYS_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+DevicePolicy=closed
+DeviceAllow=/dev/mechrevo-canglong16x rw
+SystemCallFilter=~@debug process_vm_readv process_vm_writev kcmp pidfd_getfd
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelLogs=yes

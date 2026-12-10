@@ -247,6 +247,36 @@ static int mcc_mux_wake_dgpu(struct mcc_device *mdev,
 	return 0;
 }
 
+static int mcc_battery_eco(struct mcc_device *mdev, bool disable_gpu)
+{
+	struct mcc_igpu_eco_state state;
+	int ret;
+
+	if (!disable_gpu) {
+		if (!mdev->battery_eco_owned)
+			return 0;
+		ret = mcc_set_igpu_eco(mdev, false);
+		if (!ret)
+			WRITE_ONCE(mdev->battery_eco_owned, false);
+		return ret;
+	}
+	if (mdev->battery_eco_owned)
+		return 0;
+	ret = mcc_read_igpu_eco_state(mdev, &state);
+	if (ret)
+		return ret;
+	if (!state.supported || state.dgpu_power_raw != IGPU_ECO_RESULT_ON)
+		return -EAGAIN;
+	if (power_supply_is_system_supplied() != 0)
+		return -EAGAIN;
+	/* A failed request can still have ejected the device. */
+	WRITE_ONCE(mdev->battery_eco_owned, true);
+	ret = mcc_set_igpu_eco(mdev, true);
+	if (ret && !mcc_set_igpu_eco(mdev, false))
+		WRITE_ONCE(mdev->battery_eco_owned, false);
+	return ret;
+}
+
 /* Bit 4 is a one-shot toggle. Never replay it on a lost acknowledgement. */
 static int mcc_set_webcam(struct mcc_device *mdev,
                           const struct mcc_daily_input_request *request)
@@ -295,7 +325,8 @@ static long mcc_daily_ioctl(struct file *file, unsigned int command,
 	u8 project_id;
 	int ret;
 
-	if (command == MCC_IOC_RESTORE_DAILY_FAN) {
+	if (command == MCC_IOC_RESTORE_DAILY_FAN || command == MCC_IOC_BATTERY_ECO_OFF ||
+	    command == MCC_IOC_RELEASE_BATTERY_ECO) {
 		if (user_arg)
 			return -EINVAL;
 	} else if (command == MCC_IOC_SET_DAILY_INPUT || command == MCC_IOC_SET_WEBCAM) {
@@ -356,7 +387,7 @@ static long mcc_daily_ioctl(struct file *file, unsigned int command,
 		ret = -ENODEV;
 	else if (mdev->suspended)
 		ret = -EHOSTDOWN;
-	else if (mdev->daily_blocked)
+	else if (mdev->daily_blocked && command != MCC_IOC_RELEASE_BATTERY_ECO)
 		ret = -EUCLEAN;
 	else if (mdev->owner)
 		ret = -EBUSY;
@@ -365,7 +396,9 @@ static long mcc_daily_ioctl(struct file *file, unsigned int command,
 		if (!ret && project_id != MCC_EXPECTED_PROJECT_ID)
 			ret = -EKEYREJECTED;
 		if (!ret) {
-			if (command == MCC_IOC_RESTORE_DAILY_FAN) {
+			if (command == MCC_IOC_BATTERY_ECO_OFF || command == MCC_IOC_RELEASE_BATTERY_ECO)
+				ret = mcc_battery_eco(mdev, command == MCC_IOC_BATTERY_ECO_OFF);
+			else if (command == MCC_IOC_RESTORE_DAILY_FAN) {
 				ret = mcc_restore_default_fan(mdev);
 				if (ret == -EUCLEAN)
 					mdev->daily_blocked = true;

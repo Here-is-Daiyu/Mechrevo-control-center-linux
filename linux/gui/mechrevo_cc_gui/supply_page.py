@@ -1,6 +1,7 @@
 import json
 
 from gi.repository import Adw, Gtk
+from mechrevo_cc.battery_eco import OWNED
 from mechrevo_cc.supply_policy import MODES, SOURCES, read_config
 from .power_settings import apply_setting
 
@@ -29,6 +30,14 @@ class SupplyGroup(Adw.PreferencesGroup):
             grid.attach(box, col, 0, 1, 1)
             self.rows[source] = mode, bright
         self.add(grid)
+        eco = Adw.ActionRow(title="电池供电时关闭独显", subtitle="混合输出下，等待独显程序退出、外接屏断开。")
+        self.eco = Gtk.Switch(active=config["battery"].get("eco", False), valign=Gtk.Align.CENTER)
+        if not OWNED.is_file() and not self.eco.get_active():
+            self.eco.set_sensitive(False)
+            eco.set_subtitle("需要配套内核驱动。")
+        eco.add_suffix(self.eco)
+        eco.set_activatable_widget(self.eco)
+        self.add(eco)
         self.result = Adw.ActionRow(title="自动切换", use_markup=False)
         button = Gtk.Button(label="保存偏好", valign=Gtk.Align.CENTER)
         button.connect("clicked", self.save)
@@ -40,6 +49,7 @@ class SupplyGroup(Adw.PreferencesGroup):
         for source, (mode, bright) in self.rows.items():
             level = bright.get_selected()
             data[source] = {"mode": MODES[mode.get_selected()], "brightness": level - 1 if level else None}
+        data["battery"]["eco"] = self.eco.get_active()
         self.set_sensitive(False)
         def done(error):
             self.set_sensitive(True)

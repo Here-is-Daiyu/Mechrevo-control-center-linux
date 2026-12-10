@@ -306,6 +306,8 @@ struct mcc_daily_power_request {
 
 #define MCC_IOC_SET_WEBCAM _IOW(MCC_IOC_MAGIC, 0x11, struct mcc_daily_input_request)
 
+#define MCC_IOC_BATTERY_ECO_OFF _IO(MCC_IOC_MAGIC, 0x14)
+#define MCC_IOC_RELEASE_BATTERY_ECO _IO(MCC_IOC_MAGIC, 0x15)
 #define MCC_IOC_RESTORE_DAILY_FAN _IO(MCC_IOC_MAGIC, 0x13)
 #define MCC_IOC_TRIAL_CHARGE_TARGET _IOW(MCC_IOC_MAGIC, 0x12, __u32)
 

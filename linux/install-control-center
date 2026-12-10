@@ -293,6 +293,8 @@ def install_daily_controls(destdir: Path) -> list[Path]:
          "usr/share/polkit-1/actions/org.mechrevo.controlcenter.mux.policy"),
         (PACKAGING / "mechrevo-control-center-mux-verify.service",
          "usr/lib/systemd/system/mechrevo-control-center-mux-verify.service"),
+        (PACKAGING / "mechrevo-control-center-battery-eco.service",
+         "usr/lib/systemd/system/mechrevo-control-center-battery-eco.service"),
         (PACKAGING / "daily-controls.conf",
          "usr/lib/systemd/system/mechrevo-control-center.service.d/50-daily-controls.conf"),
         (PACKAGING / "daily-controls.modprobe.conf",

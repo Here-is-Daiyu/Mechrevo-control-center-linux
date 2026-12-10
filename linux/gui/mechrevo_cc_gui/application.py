@@ -43,7 +43,6 @@ from .ui_text import (
     FIRMWARE_DIRECTIONS,
     FIRMWARE_EFFECTS,
     INPUT_GROUPS,
-    LIGHTING_IDLE_TIMERS,
     RIPPLE_PALETTE,
     capability_subtitle_zh,
     capability_detail_zh,
@@ -138,16 +137,6 @@ def _dropdown(options: tuple[tuple[str, str], ...], selected: int = 0) -> Gtk.Dr
     return control
 
 
-def _disabled_dropdown(labels: tuple[str, ...]) -> Gtk.DropDown:
-    options = (("尚未开放", "unavailable"),) + tuple(
-        (label, label) for label in labels
-    )
-    control = _dropdown(options)
-    control.set_sensitive(False)
-    control.add_css_class("unaccepted-control")
-    return control
-
-
 def _scale(lower: float, upper: float, step: float, value: float) -> Gtk.Scale:
     control = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lower, upper, step)
     control.set_value(value)
@@ -171,13 +160,6 @@ def _color_button(rgb: tuple[int, int, int], tooltip: str) -> Gtk.ColorButton:
     _set_color(control, rgb)
     control.set_tooltip_text(tooltip)
     control.set_size_request(36, 32)
-    return control
-
-
-def _reserved_color(rgb: tuple[int, int, int], tooltip: str) -> Gtk.ColorButton:
-    control = _color_button(rgb, tooltip)
-    control.set_sensitive(False)
-    control.add_css_class("unaccepted-control")
     return control
 
 
@@ -557,11 +539,6 @@ class PerformancePage(CapabilityPage):
         from .custom_editor import CustomEditor
         self.add(CustomEditor())
 
-        submodes = Adw.PreferencesGroup(title="狂暴子模式", description="本机尚未开放切换。")
-        for title in ("高能狂暴", "静音狂暴"):
-            submodes.add(Adw.ActionRow(title=title, activatable=False))
-        self.add(submodes)
-
         self.add_section("系统电源策略", ("software_performance_profile",))
         self.add_section("自定义模式参数", ("custom_cpu_power", "custom_gpu_ctgp_dynamic_boost", "custom_fan_curve"),
             description="固件接收功耗命令后可能清零。实际读数见上方。")
@@ -601,8 +578,7 @@ class GraphicsPage(CapabilityPage):
         self.add(MuxGroup(model, window))
         self.add(_desktop_panel("display", "显示器设置", "刷新率、缩放与显示器排列由 GNOME 管理。"))
         self.add_section("屏幕色彩", ("display_color_calibration",))
-        self.add_section("显卡节能", ("nvidia_runtime_pm", "igpu_eco"),
-                         description="混合输出下，Linux 可让空闲独显休眠，需要时自动唤醒。")
+        self.add_section("显卡节能", ("nvidia_runtime_pm", "igpu_eco"))
         self.add_section("显卡调校", ("nvidia_clock_offsets", "turbo_gpu_oc"))
 
 
@@ -614,8 +590,7 @@ class PowerPage(CapabilityPage):
         self.add(ChargeGroup())
         from .supply_page import SupplyGroup
         self.add(SupplyGroup())
-        self.add_section("电池养护", ("battery_three_modes",),
-                         description="查看固件报告的养护档位。")
+        self.add_section("电池养护", ("battery_three_modes",))
         controls = Adw.PreferencesGroup(title="关机与来电")
         for operation in ("shutdown-usb", "ac-recovery"):
             add_daily_control(daily, controls, operation)
@@ -625,7 +600,7 @@ class PowerPage(CapabilityPage):
 
 
 class LightingPage(Adw.PreferencesPage):
-    """Expose verified keyboard lighting and keep other lighting slots disabled."""
+    """Keyboard lighting settings and status."""
 
     def __init__(
         self,
@@ -657,7 +632,7 @@ class LightingPage(Adw.PreferencesPage):
         )
         self._status_group.add(self._command_row)
 
-        self._firmware_group = Adw.PreferencesGroup(title="固件灯效")
+        self._firmware_group = Adw.PreferencesGroup(title="日常灯效")
         self._effect = _dropdown(FIRMWARE_EFFECTS, selected=1)
         self._effect.set_name("firmware-effect-dropdown")
         self._color = _dropdown(FIRMWARE_COLORS, selected=5)
@@ -722,47 +697,19 @@ class LightingPage(Adw.PreferencesPage):
         self._add_control_row(self._ripple_group, "涟漪设置", self._ripple_apply)
         self._ripple_apply.connect("clicked", self._on_ripple_apply)
 
-        more_lighting = Adw.ExpanderRow(title="更多键盘灯选项", subtitle="待验证或暂未支持")
-        self._idle_row = Adw.ActionRow(
-            title="键盘灯休眠时间",
-            subtitle="待验证自动熄灯与唤醒",
-            activatable=False,
-        )
-        self._idle_control = _disabled_dropdown(tuple(
-            label for label, _seconds in LIGHTING_IDLE_TIMERS
-        ))
-        self._idle_control.set_name("idle-timer-dropdown")
-        self._idle_row.add_suffix(self._idle_control)
-        more_lighting.add_row(self._idle_row)
-        gaming_row = Adw.ActionRow(
-            title="Gaming 四色槽",
-            subtitle="Gaming 固件灯效可在上方选择；四色自定义待支持",
-            activatable=False,
-        )
-        gaming_box = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
-        for index, rgb in enumerate(
-            ((255, 0, 0), (255, 123, 0), (255, 183, 0), (0, 255, 0)), start=1
-        ):
-            gaming_box.append(_reserved_color(rgb, f"Gaming 颜色槽 {index}"))
-        gaming_row.add_suffix(gaming_box)
-        more_lighting.add_row(gaming_row)
-
         self._logo_group = Adw.PreferencesGroup(
             title="A 面 Logo 灯"
         )
 
+        self.add(self._firmware_group)
+        self.add(self._ripple_group)
+        self.add(self._welcome_group())
         self.add(self._logo_group)
         details = Adw.PreferencesGroup()
         details_row = Adw.ExpanderRow(title="键盘灯状态")
         details_row.add_row(self._status_group)
         details.add(details_row)
         self.add(details)
-        self.add(self._firmware_group)
-        self.add(self._ripple_group)
-        self.add(self._welcome_group())
-        extras = Adw.PreferencesGroup()
-        extras.add(more_lighting)
-        self.add(extras)
         model.connect(lambda _summary: self._update())
         self._update()
 
@@ -781,7 +728,7 @@ class LightingPage(Adw.PreferencesPage):
             group.add(row)
 
     def _welcome_group(self) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(title="开机欢迎灯效（实验）")
+        group = Adw.PreferencesGroup(title="开机欢迎灯效")
         self._welcome_effects = (("单色", "single"),) + FIRMWARE_EFFECTS
         self._welcome_effect = _dropdown(self._welcome_effects, selected=2)
         self._add_control_row(group, "开机动画", self._welcome_effect)
@@ -812,7 +759,7 @@ class LightingPage(Adw.PreferencesPage):
         show_slots()
         apply = _command_button("写入欢迎灯效", "document-save-symbolic")
         apply.connect("clicked", self._on_welcome_apply)
-        self._welcome_row = Adw.ActionRow(title="手动保存", subtitle="仅在点击时写入。完整关机后开机可核对效果。")
+        self._welcome_row = Adw.ActionRow(title="开机时使用")
         self._welcome_row.add_suffix(apply)
         group.add(self._welcome_row)
         self._welcome_controls = group
@@ -906,17 +853,7 @@ class LightingPage(Adw.PreferencesPage):
         )
 
         seconds = idle.get("configured_seconds")
-        idle_index = next(
-            (
-                index
-                for index, (_label, option) in enumerate(LIGHTING_IDLE_TIMERS)
-                if option == seconds
-            ),
-            len(LIGHTING_IDLE_TIMERS) - 1,
-        )
-        self._idle_control.set_selected(idle_index)
         monitoring = bool(idle.get("input_monitoring")) and builtin_input
-        idle_error = reason_text(idle.get("last_error"))
         if seconds == 0:
             idle_label = "已关闭"
         elif isinstance(seconds, int) and monitoring:
@@ -926,13 +863,6 @@ class LightingPage(Adw.PreferencesPage):
         else:
             idle_label = "暂无数据"
         self._status_values["idle"].set_label(idle_label)
-        self._idle_row.set_subtitle(
-            f"内置键盘监视：{'可用' if monitoring else '不可用'}"
-            f"（{idle.get('input_device_count', 0)} 个设备）；"
-            f"当前：{'休眠' if sleeping else '唤醒'}；"
-            f"错误：{idle_error}。10 秒实机验收前不可修改"
-        )
-
         transient = bool(_mapping(status.get("mode_effect")).get("active"))
         if not transient and mode == "firmware" and (
             force_controls or not self._firmware_initialized
@@ -1121,7 +1051,7 @@ class LightingPage(Adw.PreferencesPage):
                 )
             if operation == "welcome":
                 if not error:
-                    terminal_text = "欢迎指令已发送，日常灯效寄存器已恢复。请完整关机再开机核对。"
+                    terminal_text = "欢迎指令已发送，日常灯效已恢复。"
                 self._welcome_row.set_subtitle(terminal_text)
             self._command_row.set_subtitle(terminal_text)
             if not error:

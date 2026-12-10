@@ -275,12 +275,6 @@ def main() -> int:
                     media_settings.set_strv("custom-keybindings", [DISPLAY_PATH])
                     hotkeys.refresh()
                     hotkeys_checked[0] = True
-                reserved = [
-                    item for item in tree
-                    if isinstance(item, Gtk.Widget)
-                    and item.has_css_class("unaccepted-control")
-                ]
-                assert all(not item.get_sensitive() for item in reserved)
                 preview = window._stack.get_child_by_name("previews")
                 assert not preview.start.get_sensitive() and not preview.cancel.get_sensitive()
                 label_texts = [
@@ -296,7 +290,6 @@ def main() -> int:
                 assert "独显直连" in visible_text
                 assert "已关闭（保留原厂性能键）" in labels
                 assert "10 秒 · 计时中" in labels
-                assert not next(item for item in tree if item.get_name() == "idle-timer-dropdown").get_sensitive()
                 ripple_buttons = [
                     item for item in tree
                     if isinstance(item, Gtk.Button)
@@ -321,14 +314,6 @@ def main() -> int:
                 ]
                 assert len(firmware_buttons) == 1
                 assert len(firmware_dropdowns) == 1
-                idle_dropdowns = [
-                    item for item in tree
-                    if isinstance(item, Gtk.DropDown)
-                    and item.get_name() == "idle-timer-dropdown"
-                ]
-                assert len(idle_dropdowns) == 1
-                assert not idle_dropdowns[0].get_sensitive()
-                assert idle_dropdowns[0].get_selected() == 0
                 if phase[0] == 0:
                     keyboard = application._model.payload.get("keyboard_light", {})
                     assert keyboard.get("mode") == "custom-paused"

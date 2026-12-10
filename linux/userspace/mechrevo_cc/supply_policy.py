@@ -16,8 +16,13 @@ MODES = ("keep", "office", "balanced", "turbo")
 def validate(data):
     if not isinstance(data, dict) or set(data) != set(SOURCES):
         raise ValueError("需要接电及电池两套配置")
-    for row in data.values():
-        if not isinstance(row, dict) or set(row) != {"mode", "brightness"} or row["mode"] not in MODES:
+    for source, row in data.items():
+        keys = {"mode", "brightness"}
+        if source == "battery" and isinstance(row, dict) and "eco" in row:
+            keys.add("eco")
+            if type(row["eco"]) is not bool:
+                raise ValueError("无效的独显节能设置")
+        if not isinstance(row, dict) or set(row) != keys or row["mode"] not in MODES:
             raise ValueError("无效的性能档")
         level = row["brightness"]
         if level is not None and (type(level) is not int or not 0 <= level <= 50):

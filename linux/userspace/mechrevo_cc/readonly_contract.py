@@ -340,7 +340,8 @@ class ReadonlyContract:
             return self.unavailable_status(
                 "status-collection-failed", f"status collection failed: {error}"
             )
-        result.setdefault("capability_catalog", capability_catalog())
+        if "capability_catalog" not in result:
+            result["capability_catalog"] = capability_catalog()
         result["read_only"] = True
         result["contract"] = self.metadata()
         return result
