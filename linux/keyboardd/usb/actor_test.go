@@ -63,6 +63,8 @@ func (f *fakeActorDevice) TurnOff() error { return nil }
 
 func (f *fakeActorDevice) EnableUserMode(byte) error { return nil }
 
+func (f *fakeActorDevice) SupportsWelcome() bool                  { return false }
+func (f *fakeActorDevice) WriteWelcome(WelcomeEffect) error       { return errActorClosed }
 func (f *fakeActorDevice) CommitFrame(Frame, CommitOptions) error { return nil }
 
 func (f *fakeActorDevice) Close() {

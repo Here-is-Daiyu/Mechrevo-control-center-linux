@@ -759,6 +759,7 @@ class LightingPage(Adw.PreferencesPage):
         self.add(details)
         self.add(self._firmware_group)
         self.add(self._ripple_group)
+        self.add(self._welcome_group())
         extras = Adw.PreferencesGroup()
         extras.add(more_lighting)
         self.add(extras)
@@ -778,6 +779,57 @@ class LightingPage(Adw.PreferencesPage):
             group.add_row(row)
         else:
             group.add(row)
+
+    def _welcome_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title="开机欢迎灯效（实验）")
+        self._welcome_effects = (("单色", "single"),) + FIRMWARE_EFFECTS
+        self._welcome_effect = _dropdown(self._welcome_effects, selected=2)
+        self._add_control_row(group, "开机动画", self._welcome_effect)
+        options = Adw.ExpanderRow(title="动画与配色")
+        group.add(options)
+        self._welcome_speed = _dropdown(tuple((str(n), str(n)) for n in range(1, 6)), selected=2)
+        self._welcome_brightness = _dropdown(tuple((str(n), str(n)) for n in (0, 8, 22, 36, 50)), selected=3)
+        self._welcome_direction = _dropdown(FIRMWARE_DIRECTIONS, selected=1)
+        self._add_control_row(options, "速度档位", self._welcome_speed)
+        self._add_control_row(options, "亮度", self._welcome_brightness)
+        self._add_control_row(options, "方向", self._welcome_direction)
+        slots = (("沿用现有配色", "0"),) + tuple((f"写入前 {n} 色", str(n)) for n in range(1, 8))
+        self._welcome_slots = _dropdown(slots)
+        self._add_control_row(options, "固件色槽", self._welcome_slots, "写入的槽位可能同时影响日常灯色。")
+        colors = Gtk.Box(spacing=4)
+        self._welcome_colors = []
+        for index, rgb in enumerate(RIPPLE_PALETTE[:7], start=1):
+            button = _color_button(rgb, f"欢迎色槽 {index}")
+            colors.append(button)
+            self._welcome_colors.append(button)
+        self._add_control_row(options, "从首槽依次写入", colors)
+
+        def show_slots(*_args):
+            count = self._welcome_slots.get_selected()
+            for index, button in enumerate(self._welcome_colors):
+                button.set_sensitive(index < count)
+        self._welcome_slots.connect("notify::selected", show_slots)
+        show_slots()
+        apply = _command_button("写入欢迎灯效", "document-save-symbolic")
+        apply.connect("clicked", self._on_welcome_apply)
+        self._welcome_row = Adw.ActionRow(title="手动保存", subtitle="仅在点击时写入。完整关机后开机可核对效果。")
+        self._welcome_row.add_suffix(apply)
+        group.add(self._welcome_row)
+        self._welcome_controls = group
+        return group
+
+    def _on_welcome_apply(self, _button: Gtk.Button) -> None:
+        colors = []
+        for button in self._welcome_colors[:self._welcome_slots.get_selected()]:
+            rgba = button.get_rgba()
+            colors.append("".join(f"{round(value * 255):02x}" for value in (rgba.red, rgba.green, rgba.blue)))
+        self._submit("welcome", {
+            "name": _dropdown_value(self._welcome_effect, self._welcome_effects),
+            "speed": (10, 7, 5, 3, 1)[self._welcome_speed.get_selected()],
+            "brightness": (0, 8, 22, 36, 50)[self._welcome_brightness.get_selected()],
+            "direction": _dropdown_value(self._welcome_direction, FIRMWARE_DIRECTIONS),
+            "colors": colors,
+        })
 
     def _keyboard_status(self) -> Mapping[str, object]:
         return _mapping(self._model.payload.get("keyboard_light"))
@@ -926,6 +978,7 @@ class LightingPage(Adw.PreferencesPage):
             if isinstance(ripple_label, Gtk.Label):
                 ripple_label.set_label("更新按键涟漪" if mode == "custom" else "启用按键涟漪")
         ready = self._keyboard_ready(status) and self._command_lifecycle.can_begin
+        self._welcome_controls.set_sensitive(ready and status.get("welcome_supported") is True)
         terminal_error = self._command_lifecycle.terminal_error
         if terminal_error:
             self._command_row.set_subtitle(f"失败：{reason_text(terminal_error)}")
@@ -990,6 +1043,8 @@ class LightingPage(Adw.PreferencesPage):
         command_token = self._command_lifecycle.begin()
         if command_token is None:
             return
+        if operation == "welcome":
+            self._welcome_row.set_subtitle("正在发送欢迎指令并恢复日常灯效…")
         self._command_row.set_subtitle("正在执行并等待 HID 回读")
         self._update()
 
@@ -1004,6 +1059,8 @@ class LightingPage(Adw.PreferencesPage):
                     status = client.set_firmware_effect(  # type: ignore[arg-type]
                         **argument
                     )
+                elif operation == "welcome":
+                    status = client.set_welcome_effect(**argument)
                 elif operation == "mode-effect":
                     status = client.play_mode_effect(**argument)
                 else:
@@ -1062,6 +1119,10 @@ class LightingPage(Adw.PreferencesPage):
                     if command_warning
                     else "已写入，并通过 HID 回读确认"
                 )
+            if operation == "welcome":
+                if not error:
+                    terminal_text = "欢迎指令已发送，日常灯效寄存器已恢复。请完整关机再开机核对。"
+                self._welcome_row.set_subtitle(terminal_text)
             self._command_row.set_subtitle(terminal_text)
             if not error:
                 self._firmware_initialized = False

@@ -188,6 +188,7 @@ def _normalize(
         "available": daemon_available,
         "connected": connected,
         "writable": writable,
+        "welcome_supported": data.get("welcome_supported") is True,
         "endpoint": endpoint,
         "reason": str(data.get("last_error") or ""),
         "recovery": {
@@ -294,7 +295,8 @@ class KeyboardLightClient:
             separators=(",", ":"),
         ).encode("utf-8") + b"\n"
         try:
-            raw = self._transport(self.endpoint, encoded, self.timeout)
+            timeout = max(self.timeout, 5.0) if method == "SetWelcomeEffect" else self.timeout
+            raw = self._transport(self.endpoint, encoded, timeout)
         except KeyboardLightError:
             raise
         except Exception as error:
@@ -399,6 +401,17 @@ class KeyboardLightClient:
             self.endpoint,
             require_command_confirmation=True,
         )
+
+    def set_welcome_effect(
+        self, *, name: str, speed: int, brightness: int, direction: str, colors: list[str]
+    ) -> Mapping[str, Any]:
+        result = self._call("SetWelcomeEffect", {
+            "name": name, "speed": speed, "brightness": brightness,
+            "direction": direction, "colors": colors,
+        })
+        if result.get("welcome_sent") is not True:
+            raise KeyboardLightError("unconfirmed-command", "缺少欢迎灯效发送回执", outcome_unknown=True)
+        return _normalize(result, self.endpoint, require_command_confirmation=True)
 
     def set_custom_ripple(
         self,

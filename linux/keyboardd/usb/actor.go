@@ -13,6 +13,8 @@ type actorResult struct {
 }
 
 type actorDevice interface {
+	SupportsWelcome() bool
+	WriteWelcome(WelcomeEffect) error
 	IsConnected() bool
 	GetFWVersion() (string, error)
 	GetEffect() (Effect, error)

@@ -55,6 +55,8 @@ var (
 )
 
 type Hardware interface {
+	SupportsWelcome() bool
+	WriteWelcome(usb.WelcomeEffect) error
 	IsConnected() bool
 	GetFWVersion() (string, error)
 	GetEffect() (usb.Effect, error)
@@ -93,6 +95,8 @@ type EffectStatus struct {
 }
 
 type Status struct {
+	WelcomeSupported  bool                `json:"welcome_supported"`
+	WelcomeSent       bool                `json:"welcome_sent,omitempty"`
 	SchemaVersion     int                 `json:"schema_version"`
 	Owner             string              `json:"owner"`
 	Available         bool                `json:"available"`
@@ -287,6 +291,7 @@ func (c *Controller) statusLocked() (result Status) {
 		status.IdleTimer = c.idleStatusLocked()
 		return status
 	}
+	defer func() { result.WelcomeSupported = result.Writable && hardware.SupportsWelcome() }()
 	effect, err := hardware.GetEffect()
 	if err != nil {
 		c.lastError = fmt.Sprintf("HID 0x88 GetEffect failed: %v", err)

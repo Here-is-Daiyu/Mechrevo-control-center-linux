@@ -27,7 +27,10 @@ func (d *Device) ctrlWriteLocked(data []byte) error {
 	}
 	buffer := make([]byte, 8)
 	copy(buffer, data)
-	_, err := d.dev.Control(ctrlOut, setReport, reportVal, reportIdx, buffer)
+	n, err := d.dev.Control(ctrlOut, setReport, reportVal, reportIdx, buffer)
+	if err == nil && n != len(buffer) {
+		return fmt.Errorf("short HID write: %d/%d", n, len(buffer))
+	}
 	if err == nil {
 		d.paceReportLocked()
 	}
@@ -42,6 +45,9 @@ func (d *Device) ctrlReadLocked(data []byte) error {
 	count, err := d.dev.Control(ctrlIn, getReport, reportVal, reportIdx, buffer)
 	if err != nil {
 		return err
+	}
+	if count != len(buffer) {
+		return fmt.Errorf("short HID read: %d/%d", count, len(buffer))
 	}
 	copy(data, buffer[:count])
 	return nil

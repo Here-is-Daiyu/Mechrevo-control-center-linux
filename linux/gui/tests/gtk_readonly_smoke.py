@@ -73,6 +73,7 @@ class KeyboardFixture:
             "available": True,
             "connected": True,
             "writable": True,
+            "welcome_supported": True,
             "state_authority": authority,
             "hid_effect_readback": True,
             "fw_version": "34.3.0.0",
@@ -127,7 +128,7 @@ class KeyboardFixture:
                     "schema_version": 1,
                     "id": payload["id"],
                     "ok": True,
-                    "result": self._status(),
+                    "result": dict(self._status(), welcome_sent=method == "SetWelcomeEffect"),
                 }
                 connection.sendall(json.dumps(response).encode() + b"\n")
 
@@ -399,6 +400,19 @@ def main() -> int:
                     if time.monotonic() < deadline[0]: return GLib.SOURCE_CONTINUE
                     raise TimeoutError('optional mode effect was not sent exactly once')
                 page = window._stack.get_child_by_name('lighting')
+                if phase[0] == 4:
+                    assert "SetWelcomeEffect" not in keyboard_fixture.methods
+                    page._welcome_slots.set_selected(1)
+                    assert "SetWelcomeEffect" not in keyboard_fixture.methods
+                    page._on_welcome_apply(None)
+                    phase[0] = 5
+                    deadline[0] = time.monotonic() + 5
+                    return GLib.SOURCE_CONTINUE
+                if "欢迎指令已发送" not in page._welcome_row.get_subtitle():
+                    if time.monotonic() < deadline[0]:
+                        return GLib.SOURCE_CONTINUE
+                    raise TimeoutError(page._welcome_row.get_subtitle())
+                assert keyboard_fixture.methods.count("SetWelcomeEffect") == 1
                 page._mode_effect_switch.set_active(False)
                 assert not UiPreferences(runtime / 'ui.json').values['mode_effects']
                 window.close()

@@ -39,6 +39,9 @@ func (b *blockingController) SetBrightness(_ int) (keyboard.Status, error) {
 func (b *blockingController) SetCustomRipple(_ keyboard.CustomRippleParams) (keyboard.Status, error) {
 	return keyboard.Status{}, nil
 }
+func (b *blockingController) SetWelcomeEffect(keyboard.WelcomeParams) (keyboard.Status, error) {
+	return keyboard.Status{}, nil
+}
 func (b *blockingController) SetIdleTimer(_ int) (keyboard.Status, error) {
 	return keyboard.Status{}, nil
 }
@@ -55,6 +58,9 @@ func (f *fakeController) SetBrightness(_ int) (keyboard.Status, error) {
 func (f *fakeController) SetCustomRipple(_ keyboard.CustomRippleParams) (keyboard.Status, error) {
 	f.writes++
 	return f.status, f.err
+}
+func (f *fakeController) SetWelcomeEffect(keyboard.WelcomeParams) (keyboard.Status, error) {
+	return keyboard.Status{}, nil
 }
 func (f *fakeController) SetIdleTimer(_ int) (keyboard.Status, error) {
 	f.writes++

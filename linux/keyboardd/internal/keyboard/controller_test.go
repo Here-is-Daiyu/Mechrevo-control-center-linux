@@ -74,9 +74,11 @@ func (f *blockingStatusHardware) GetEffect() (usb.Effect, error) {
 	return f.fakeHardware.GetEffect()
 }
 
-func (f *fakeHardware) IsConnected() bool              { return f.connected }
-func (f *fakeHardware) GetFWVersion() (string, error)  { return "34.3.0.0", nil }
-func (f *fakeHardware) GetEffect() (usb.Effect, error) { return f.effect, nil }
+func (f *fakeHardware) SupportsWelcome() bool                { return false }
+func (f *fakeHardware) WriteWelcome(usb.WelcomeEffect) error { return errors.New("unsupported") }
+func (f *fakeHardware) IsConnected() bool                    { return f.connected }
+func (f *fakeHardware) GetFWVersion() (string, error)        { return "34.3.0.0", nil }
+func (f *fakeHardware) GetEffect() (usb.Effect, error)       { return f.effect, nil }
 func (f *fakeHardware) SetEffect(_ byte, effectID, speed, brightness, color, direction byte, save bool) error {
 	f.setEffectCalls++
 	f.lastEffectID = effectID

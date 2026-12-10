@@ -24,13 +24,14 @@ const defaultReportDelay = 250 * time.Microsecond
 var ProductIDs = []gousb.ID{0x6004, 0x6006, 0x600B, 0xCE00}
 
 type Device struct {
-	ctx    *gousb.Context
-	dev    *gousb.Device
-	cfg    *gousb.Config
-	handle *gousb.Interface
-	out    *gousb.OutEndpoint
-	mu     sync.Mutex
-	closed bool
+	ctx     *gousb.Context
+	dev     *gousb.Device
+	cfg     *gousb.Config
+	handle  *gousb.Interface
+	out     *gousb.OutEndpoint
+	mu      sync.Mutex
+	closed  bool
+	welcome bool
 
 	reportDelay time.Duration
 	lastFrame   Frame
@@ -58,6 +59,7 @@ func New() (*Device, error) {
 	return &Device{
 		ctx: ctx, dev: dev, cfg: cfg, handle: handle, out: out,
 		reportDelay: defaultReportDelay,
+		welcome:     dev.Desc.Product == 0x600b && welcomePlatform(),
 	}, nil
 }
 
