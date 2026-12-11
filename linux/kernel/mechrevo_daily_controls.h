@@ -250,6 +250,7 @@ static int mcc_mux_wake_dgpu(struct mcc_device *mdev,
 static int mcc_battery_eco(struct mcc_device *mdev, bool disable_gpu)
 {
 	struct mcc_igpu_eco_state state;
+	u8 display_signal;
 	int ret;
 
 	if (!disable_gpu) {
@@ -269,6 +270,12 @@ static int mcc_battery_eco(struct mcc_device *mdev, bool disable_gpu)
 		return -EAGAIN;
 	if (power_supply_is_system_supplied() != 0)
 		return -EAGAIN;
+	/* OEM GetMonitorSignalfromEC checks WHMS before entering iGPU-only. */
+	ret = mcc_ec_read(mdev, EC_FAN_RESPECTIVE, &display_signal);
+	if (ret)
+		return ret;
+	if (display_signal & BIT(5))
+		return -EBUSY;
 	/* A failed request can still have ejected the device. */
 	WRITE_ONCE(mdev->battery_eco_owned, true);
 	ret = mcc_set_igpu_eco(mdev, true);

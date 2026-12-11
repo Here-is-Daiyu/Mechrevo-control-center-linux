@@ -332,10 +332,11 @@ def collect_igpu_eco_preflight(
                 blockers.append("the NVIDIA GPU has no active D0 baseline for the Eco test")
             if battery_policy:
                 cards = [name for name in gpu["drm_nodes"] if re.fullmatch(r"card[0-9]+", name)]
-                if not cards or any(
-                    _read(connector / "status") != "disconnected"
-                    for card in cards for connector in (sys_root / "class/drm").glob(f"{card}-*")
-                ):
+                outputs = [
+                    connector for card in cards
+                    for connector in (sys_root / "class/drm").glob(f"{card}-*")
+                ]
+                if not outputs or any(_read(port / "status") != "disconnected" for port in outputs):
                     blockers.append("dGPU display route is active or unknown")
     if resolved_target == "off" and len(gpu_records) > 1:
         blockers.append(

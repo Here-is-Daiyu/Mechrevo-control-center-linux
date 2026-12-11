@@ -21,20 +21,20 @@ def battery_selected():
 def request_close(stop):
     firmware = oem_magic_status()
     if not firmware.get("layout_matches_machine"):
-        return False
+        return ("firmware layout mismatch",)
     check = collect_igpu_eco_preflight(
         "on", mux_mode=firmware["mux"]["mode"],
         machine_exact_match=machine_status()["exact_match"], kernel_write_ready=True,
         battery_policy=True,
     )
     if not check["apply_ready"]:
-        return False
+        return tuple(check["blockers"])
     with Backend(writable=True) as backend:
         if stop.is_set() or not battery_selected():
-            return False
+            return ()
         backend.set_battery_eco(True)
     logging.info("Battery Eco: firmware acknowledged dGPU close")
-    return True
+    return ()
 
 
 def release():
@@ -48,20 +48,41 @@ def watch(stop):
     since = None
     previous = 0
     failed = False
+    reasons = ()
+    retry_at = 0
+    delay = 2
     while not stop.is_set():
         now = time.clock_gettime(time.CLOCK_BOOTTIME)
         try:
             if not battery_selected():
                 since = None
                 failed = False
+                reasons = ()
+                retry_at = 0
+                delay = 2
                 release()
             elif failed:
                 release()
             elif since is None or now - previous > 4:
                 since = now
-            elif now - since >= 8 and not failed and OWNED.is_file():
+                retry_at = 0
+            elif now - since >= 8 and now >= retry_at and OWNED.is_file():
                 if OWNED.read_text().strip() == "0":
-                    request_close(stop)
+                    try:
+                        blocked = request_close(stop)
+                    except OSError as error:
+                        if error.errno == errno.EBUSY:
+                            blocked = ("kernel reports device busy",)
+                        elif error.errno == errno.EAGAIN:
+                            blocked = ("kernel transition conditions changed",)
+                        else:
+                            raise
+                    if blocked:
+                        delay = min(30, delay * 2) if blocked == reasons else 2
+                        if blocked != reasons:
+                            logging.info("Battery Eco waiting: %s", ", ".join(blocked))
+                        retry_at = now + delay
+                    reasons = blocked
         except (OSError, RuntimeError, ValueError) as error:
             if isinstance(error, OSError) and error.errno in (errno.EBUSY, errno.EAGAIN):
                 pass
