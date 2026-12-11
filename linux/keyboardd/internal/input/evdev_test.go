@@ -178,12 +178,12 @@ func TestEveryPhysicalKeyHasAnEvdevMapping(t *testing.T) {
 	}
 }
 
-func TestOEMMacroAcceptsOnlyDedicatedF20Press(t *testing.T) {
+func TestOEMMacroAcceptsOnlyDedicatedMacroPress(t *testing.T) {
 	var encoded bytes.Buffer
 	for _, event := range []inputEvent{
-		{Type: eventKey, Code: 190, Value: 1},
-		{Type: eventKey, Code: 190, Value: 2},
-		{Type: eventKey, Code: 190, Value: 0},
+		{Type: eventKey, Code: 656, Value: 1},
+		{Type: eventKey, Code: 656, Value: 2},
+		{Type: eventKey, Code: 656, Value: 0},
 		{Type: eventKey, Code: 30, Value: 1},
 		{Type: eventKey, Code: 0x231, Value: 1},
 	} {
@@ -196,8 +196,8 @@ func TestOEMMacroAcceptsOnlyDedicatedF20Press(t *testing.T) {
 	if len(out) != 1 || (<-out).PhysicalKey != "ROTATE" {
 		t.Fatal("unexpected OEM input accepted")
 	}
-	if keyNames[190] != "" {
-		t.Fatal("ordinary F20 became a ripple source")
+	if keyNames[656] != "" || keyNames[190] != "" {
+		t.Fatal("ordinary macro key became a ripple source")
 	}
 	layout, err := keymap.Load("../../assets/keymap_phys.json")
 	if err != nil {

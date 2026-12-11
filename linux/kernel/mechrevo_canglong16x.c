@@ -206,7 +206,7 @@ static bool enable_screen_flip_hotkey;
 static bool screen_flip_as_macro;
 module_param(screen_flip_as_macro, bool, 0400);
 MODULE_PARM_DESC(screen_flip_as_macro,
-		 "Emit F20 instead of display rotation in the five-second diagnostic window");
+		 "Emit MACRO1 instead of display rotation in the five-second diagnostic window");
 module_param(enable_screen_flip_hotkey, bool, 0400);
 MODULE_PARM_DESC(enable_screen_flip_hotkey,
 		 "Enable only the exact five-second screen-flip validation handler");
@@ -219,7 +219,7 @@ MODULE_PARM_DESC(screen_flip_validation_seconds,
 static bool enable_shared_hotkey_dispatch;
 module_param(enable_shared_hotkey_dispatch, bool, 0400);
 MODULE_PARM_DESC(enable_shared_hotkey_dispatch,
-		 "Opt-in shared F20/B0 diagnostic: five-second event admission, named committed mode writes, default false");
+		 "Opt-in shared MACRO1/B0 diagnostic: five-second event admission, named committed mode writes, default false");
 
 struct mcc_raw_state {
 	u8 gpu_control;
@@ -698,7 +698,7 @@ static void mcc_screen_flip_notify(struct wmi_device *wdev,
 	if (record.action == MCC_HOTKEY_PERFORMANCE_COMMITTED)
 		/* Cooldown includes transaction time, not just notify arrival. */
 		mdev->hotkey_dispatch.last_performance_ns = ktime_get_boottime_ns();
-	if (enable_shared_hotkey_dispatch && record.action == MCC_HOTKEY_F20_KEY) {
+	if (enable_shared_hotkey_dispatch && record.action == MCC_HOTKEY_MACRO1_KEY) {
 		u64 previous = mdev->hotkey_dispatch.last_rotation_ns;
 
 		if (previous && (record.boottime_ns <= previous ||
@@ -717,13 +717,13 @@ static void mcc_screen_flip_notify(struct wmi_device *wdev,
 		if (payload == MCC_MODE_SWITCH_PAYLOAD_CANDIDATE)
 			mdev->screen_flip_candidate_b0_count++;
 	}
-	if (record.action == MCC_HOTKEY_F20_KEY ||
+	if (record.action == MCC_HOTKEY_MACRO1_KEY ||
 	    record.action == MCC_HOTKEY_ROTATE_KEY) {
 		input_report_key(mdev->screen_flip_input,
-				 screen_flip_as_macro ? KEY_F20 : KEY_ROTATE_DISPLAY, 1);
+				 screen_flip_as_macro ? KEY_MACRO1 : KEY_ROTATE_DISPLAY, 1);
 		input_sync(mdev->screen_flip_input);
 		input_report_key(mdev->screen_flip_input,
-				 screen_flip_as_macro ? KEY_F20 : KEY_ROTATE_DISPLAY, 0);
+				 screen_flip_as_macro ? KEY_MACRO1 : KEY_ROTATE_DISPLAY, 0);
 		input_sync(mdev->screen_flip_input);
 	}
 	mcc_hotkey_record_event(&mdev->hotkey_trace, record);
@@ -776,7 +776,7 @@ static int mcc_screen_flip_probe(struct wmi_device *wdev, const void *context)
 	input->phys = "wmi/ABBC0F72/D2";
 	input->id.bustype = BUS_HOST;
 	input_set_capability(input, EV_KEY,
-			     screen_flip_as_macro ? KEY_F20 : KEY_ROTATE_DISPLAY);
+			     screen_flip_as_macro ? KEY_MACRO1 : KEY_ROTATE_DISPLAY);
 	ret = input_register_device(input);
 	if (ret)
 		goto put_device;
@@ -813,7 +813,7 @@ static int mcc_screen_flip_probe(struct wmi_device *wdev, const void *context)
 
 	dev_info(&wdev->dev,
 		 "registered %s for D2 payload 0x%02x\n",
-		 screen_flip_as_macro ? "KEY_F20" : "KEY_ROTATE_DISPLAY", SCREEN_FLIP_PAYLOAD);
+		 screen_flip_as_macro ? "KEY_MACRO1" : "KEY_ROTATE_DISPLAY", SCREEN_FLIP_PAYLOAD);
 	return 0;
 
 put_device:

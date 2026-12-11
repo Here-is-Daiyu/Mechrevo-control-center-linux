@@ -405,9 +405,9 @@ class KernelContractTests(unittest.TestCase):
         self.assertIn("static bool screen_flip_as_macro;", KERNEL_SOURCE)
         self.assertIn("module_param(screen_flip_as_macro, bool, 0400)", KERNEL_SOURCE)
         notify = function_body("mcc_screen_flip_notify")
-        self.assertIn("screen_flip_as_macro ? KEY_F20 : KEY_ROTATE_DISPLAY, 1", notify)
-        self.assertIn("screen_flip_as_macro ? KEY_F20 : KEY_ROTATE_DISPLAY, 0", notify)
-        self.assertIn("screen_flip_as_macro ? KEY_F20 : KEY_ROTATE_DISPLAY", function_body("mcc_screen_flip_probe"))
+        self.assertIn("screen_flip_as_macro ? KEY_MACRO1 : KEY_ROTATE_DISPLAY, 1", notify)
+        self.assertIn("screen_flip_as_macro ? KEY_MACRO1 : KEY_ROTATE_DISPLAY, 0", notify)
+        self.assertIn("screen_flip_as_macro ? KEY_MACRO1 : KEY_ROTATE_DISPLAY", function_body("mcc_screen_flip_probe"))
 
     def test_igpu_eco_backend_separates_write_and_read_selectors(self) -> None:
         call = function_body("mcc_igpu_eco_call")

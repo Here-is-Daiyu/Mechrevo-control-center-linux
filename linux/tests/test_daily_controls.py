@@ -99,7 +99,7 @@ class NativeFixture:
 class KernelDailyTests(unittest.TestCase):
     def test_production_c_transaction_with_ec_faults(self):
         source = (LINUX / "kernel/mechrevo_canglong16x.c").read_text()
-        names = {"EC_CUSTOM_STATUS", "EC_PROJECT_ID", "MCC_EXPECTED_PROJECT_ID", "EC_LOGO_MODE", "EC_LOGO_CONTROL",
+        names = {"IGPU_ECO_RESULT_ON", "EC_CUSTOM_STATUS", "EC_PROJECT_ID", "MCC_EXPECTED_PROJECT_ID", "EC_LOGO_MODE", "EC_LOGO_CONTROL",
                  "EC_LOGO_RED", "EC_LOGO_GREEN", "EC_LOGO_BLUE", "EC_LOGO_APPLY", "EC_FAN_RESPECTIVE",
                  "LOGO_MIX_BIT", "LOGO_APPLY_BIT", "LOGO_SUPPORT_BIT", "LOGO_BRIGHTNESS_MASK", "LOGO_BREATHING_MASK",
                  "EC_CUSTOM_COMMAND", "AC_RECOVERY_BIT", "USB_CHARGER_BIT", "WIN_KEY_TRIGGER_BIT",

@@ -13,7 +13,7 @@ int main(void)
 	struct mcc_hotkey_record record = {0};
 	u32 index, slot;
 
-	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xd0), true, true) == MCC_HOTKEY_F20_KEY);
+	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xd0), true, true) == MCC_HOTKEY_MACRO1_KEY);
 	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xd0), true, false) == MCC_HOTKEY_ROTATE_KEY);
 	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xb0), true, true) == MCC_HOTKEY_PERFORMANCE_BLOCKED);
 	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xd0), false, true) == MCC_HOTKEY_INACTIVE);

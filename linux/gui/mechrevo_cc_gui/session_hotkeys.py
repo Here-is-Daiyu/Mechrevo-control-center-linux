@@ -11,6 +11,8 @@ from gi.repository import Gdk, Gio, Gtk
 MEDIA = "org.gnome.settings-daemon.plugins.media-keys"
 DISPLAY_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/mechrevo-fn-f3/"
 DISPLAY_FIELDS = {"name": "Mechrevo Fn+F3 显示器设置", "command": "gnome-control-center display", "binding": "<Super>p"}
+ROTATION_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/mechrevo-rotation/"
+ROTATION_FIELDS = {"name": "机械革命控制中心", "command": "mechrevo-control-center", "binding": "0x298"}
 ACTIONS = {
     "display": ("org.gnome.mutter.keybindings", "switch-monitor", "<Super>p"),
     "touchpad": (MEDIA, "touchpad-toggle", "<Control><Super>F24"),
@@ -30,6 +32,7 @@ class NativeHotkeys:
     def __init__(self, settings=None, *, desktop=None, display_settings=None):
         self.reason = ""
         self.settings = settings
+        self.rotation_settings = None
         self.source = None
         self.display_settings = display_settings
         if settings is not None:
@@ -46,6 +49,7 @@ class NativeHotkeys:
                 self.settings[name] = Gio.Settings.new_full(schema, None, None)
         custom_schema = self.source.lookup(MEDIA + ".custom-keybinding", True) if self.source else None
         if custom_schema is not None:
+            self.rotation_settings = Gio.Settings.new_full(custom_schema, None, ROTATION_PATH)
             self.display_settings = Gio.Settings.new_full(custom_schema, None, DISPLAY_PATH)
 
     def _inventory(self):
@@ -60,6 +64,48 @@ class NativeHotkeys:
             for path in media.get_strv("custom-keybindings"):
                 custom = Gio.Settings.new_full(schema, None, path)
                 yield path, "binding", [custom.get_string("binding")]
+
+    def rotation_status(self):
+        custom, media = self.rotation_settings, self.settings.get(MEDIA)
+        if custom is None or media is None:
+            return False, False, self.reason or "GNOME 自定义快捷键不可用"
+        paths = media.get_strv("custom-keybindings")
+        fields = {key: custom.get_string(key) for key in ROTATION_FIELDS}
+        owned = fields == ROTATION_FIELDS
+        active = ROTATION_PATH in paths
+        if (active or any(fields.values())) and not owned:
+            return False, False, "专用快捷键已被手动修改"
+        if active:
+            return True, media.is_writable("custom-keybindings"), "收到宏键时打开控制中心"
+        # Mutter accepts a hexadecimal XKB keycode. Linux KEY_MACRO1 (656)
+        # becomes 664 (0x298); GTK's keysym parser does not know XF86Macro1.
+        aliases = {"0x298", "xf86macro1"}
+        if any(v.strip().lower() in aliases for _, _, values in self._inventory() for v in values):
+            return False, False, "宏键已有桌面绑定"
+        writable = media.is_writable("custom-keybindings") and all(custom.is_writable(k) for k in fields)
+        return False, writable and bool(shutil.which("mechrevo-control-center")), "收到宏键时仅保留键盘涟漪"
+
+    def set_rotation(self, enable):
+        active, writable, reason = self.rotation_status()
+        if active == enable:
+            return
+        if not writable:
+            raise RuntimeError(reason)
+        custom, media = self.rotation_settings, self.settings[MEDIA]
+        if enable:
+            custom.delay()
+            for key, value in ROTATION_FIELDS.items():
+                if not custom.set_string(key, value):
+                    custom.revert()
+                    raise RuntimeError("宏键设置写入失败")
+            custom.apply()
+            if any(custom.get_string(k) != v for k, v in ROTATION_FIELDS.items()):
+                raise RuntimeError("宏键配置回读失败")
+        paths = [path for path in media.get_strv("custom-keybindings") if path != ROTATION_PATH]
+        if enable:
+            paths.append(ROTATION_PATH)
+        if not media.set_strv("custom-keybindings", paths) or self.rotation_status()[0] != enable:
+            raise RuntimeError("宏键绑定回读失败")
 
     def _native_status(self, action):
         schema, key, chord = ACTIONS[action]

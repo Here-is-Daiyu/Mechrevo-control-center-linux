@@ -442,10 +442,10 @@ def capability_detail_zh(view: Any) -> str:
     elif view.feature_key.startswith("keyboard_light_") and view.status == "available":
         note = "每次操作均由键盘 daemon 完成 HID 0x88 回读确认"
     elif view.feature_key == "input_screen_rotation_hotkey" and view.active is True:
-        note = "危险配置：共享 WMI/AP 所有权会截获原厂性能键，请停用旋转处理器"
+        note = "处理器已启用；新版宏键模式发送 KEY_MACRO1，性能键由共享分发器处理"
     elif view.feature_key == "input_screen_rotation_hotkey":
         note = (
-            "短时旋转链已验证，但常驻接管会破坏原厂性能键；"
+            "已验证旋转键与性能键同窗分发；"
             "生产配置固定关闭，GUI 不会临时加载"
         )
     elif note is None:
@@ -479,7 +479,7 @@ def capability_subtitle_zh(view: Any) -> str:
     """One line for daily use; raw capability evidence stays in diagnostics."""
     if view.feature_key == "input_screen_rotation_hotkey":
         if view.active is True:
-            return "旋转处理器已启用，可能截获原厂性能键"
+            return "旋转处理器已启用 · 宏键动作见系统快捷键"
         if view.active is False:
             return "保留原厂性能键 · 旋转快捷键已停用"
         return "旋转处理器状态未知"

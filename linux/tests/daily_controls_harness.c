@@ -10,12 +10,14 @@
 #include "daily_test_constants.h"
 typedef uint8_t u8;
 typedef uint16_t u16;
+#define WRITE_ONCE(field, value) ((field) = (value))
+static int power_supply_is_system_supplied(void) { return 1; }
 #define __user
 #define U8_MAX UINT8_MAX
 #define ARRAY_SIZE(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define FMODE_WRITE 2
 #define CAP_SYS_ADMIN 1
-struct mcc_device { bool removed, suspended, daily_blocked; void *owner; int lock; long webcam_next_trigger; };
+struct mcc_device { bool removed, suspended, daily_blocked, battery_eco_owned; void *owner; int lock; long webcam_next_trigger; };
 static long clock_ms;
 static long ktime_get_boottime(void) { return clock_ms; }
 static bool ktime_before(long a, long b) { return a < b; }

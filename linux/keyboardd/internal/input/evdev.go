@@ -67,7 +67,7 @@ var keyNames = map[uint16]string{
 }
 
 // This mapping is accepted only from the driver's dedicated BUS_HOST device.
-var oemKeyNames = map[uint16]string{190: "ROTATE"} // KEY_F20
+var oemKeyNames = map[uint16]string{656: "ROTATE", 190: "ROTATE"} // KEY_MACRO1 and legacy KEY_F20
 
 func Start(
 	ctx context.Context,
@@ -238,12 +238,12 @@ func decodeKind(reader io.Reader, output chan<- Activity, kind string) {
 		// BTN_* starts at 0x100. Fn and other KEY_* events above that
 		// boundary are accepted only when they map to the physical keyboard.
 		if event.Type != eventKey || event.Code == 0 || (event.Value != 1 && event.Value != 2) ||
-			(event.Code >= 0x100 && keyNames[event.Code] == "") {
+			(kind != "oem-macro" && event.Code >= 0x100 && keyNames[event.Code] == "") {
 			continue
 		}
 		activity := Activity{}
 		if kind == "oem-macro" {
-			// Only a genuine D2/F20 press creates a ripple. Never consume or
+			// Only a genuine OEM macro press creates a ripple. Never consume or
 			// inject display rotation, arbitrary F-keys or external input.
 			if oemKeyNames[event.Code] == "" || event.Value != 1 {
 				continue

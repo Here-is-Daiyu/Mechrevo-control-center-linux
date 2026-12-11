@@ -19,7 +19,7 @@ typedef uint64_t u64;
 #define ACPI_TYPE_ANY 0
 #define ACPI_TYPE_INTEGER 1
 #define ACPI_TYPE_BUFFER 3
-#define KEY_F20 190
+#define KEY_MACRO1 656
 #define KEY_ROTATE_DISPLAY 153
 #define min_t(type,a,b) ((type)(a)<(type)(b) ? (type)(a) : (type)(b))
 union acpi_object {
@@ -70,7 +70,7 @@ static int mcc_ec_update_bits_verified(struct mcc_device *m, int off, u8 mask, u
     return writes==fail_write ? -EIO : 0;
 }
 static void input_report_key(void *input, int key, int value) {
-    assert(input && key==KEY_F20 && keys<4); values[keys++]=value;
+    assert(input && key==KEY_MACRO1 && keys<4); values[keys++]=value;
 }
 static void input_sync(void *input) { assert(input); }
 static void mcc_hotkey_performance(struct mcc_device *m, struct mcc_hotkey_record *r,
@@ -103,7 +103,7 @@ int main(void) {
     union acpi_object data={.integer={ACPI_TYPE_INTEGER,0xd0}};
     reset(); mcc_screen_flip_notify(&wmi,&data);
     assert(keys==2 && values[0]==1 && values[1]==0 && !writes);
-    assert(device.hotkey_trace.events[0].action==MCC_HOTKEY_F20_KEY);
+    assert(device.hotkey_trace.events[0].action==MCC_HOTKEY_MACRO1_KEY);
     now+=1; mcc_screen_flip_notify(&wmi,&data);
     assert(keys==2 && device.hotkey_trace.events[1].action==MCC_HOTKEY_ROTATION_REPEAT);
     reset(); enable_shared_hotkey_dispatch=false; data.integer.value=0xb0;
