@@ -1,0 +1,3 @@
+# MRO57 Fn sends set-2 E0 63, translated by i8042 to E0 78 (atkbd f8).
+evdev:atkbd:dmi:bvn*:bvrN.1.40MRO57:bd*:svnMECHREVO:pnCANGLONGSeries:*:rnCANGLONGSeries-X6xR55xY:*
+ KEYBOARD_KEY_f8=fn

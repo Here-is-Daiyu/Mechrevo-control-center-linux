@@ -5,7 +5,14 @@ from pathlib import Path
 import tempfile
 
 DEFAULTS = {"state_notifications": True, "desktop_notifications": False}
-OPTIONAL_DEFAULTS = {"mode_effects": False}
+MODE_STYLES = {"diamond": "中心菱形扩散", "circle": "中心圆环扩散", "legacy": "旋转键双环扩散"}
+OPTIONAL_DEFAULTS = {"mode_effects": False, "mode_style": "diamond"}
+
+
+def _valid(key, value):
+    if key == "mode_style":
+        return isinstance(value, str) and value in MODE_STYLES
+    return key in {*DEFAULTS, *OPTIONAL_DEFAULTS} and type(value) is bool
 
 
 class UiPreferences:
@@ -20,7 +27,7 @@ class UiPreferences:
             if (not isinstance(stored, dict) or stored.get("schema_version") != 1 or
                     any(key not in {"schema_version", *DEFAULTS, *OPTIONAL_DEFAULTS} for key in stored) or
                     any(type(stored.get(key)) is not bool for key in DEFAULTS) or
-                    any(key in stored and type(stored[key]) is not bool for key in OPTIONAL_DEFAULTS)):
+                    any(key in stored and not _valid(key, stored[key]) for key in OPTIONAL_DEFAULTS)):
                 raise ValueError("提示配置格式不受支持，请检查配置文件")
             self.values.update({key: stored[key] for key in DEFAULTS})
             self.values.update({key: stored.get(key, value) for key, value in OPTIONAL_DEFAULTS.items()})
@@ -30,7 +37,7 @@ class UiPreferences:
             self.error = str(error)
 
     def set(self, key, enabled):
-        if key not in {**DEFAULTS, **OPTIONAL_DEFAULTS} or type(enabled) is not bool:
+        if not _valid(key, enabled):
             raise ValueError("未知提示设置或目标类型")
         if self.error:
             raise RuntimeError("无法安全覆盖提示配置：" + self.error)

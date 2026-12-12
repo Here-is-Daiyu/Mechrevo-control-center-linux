@@ -452,10 +452,15 @@ class KeyboardLightClient:
             require_command_confirmation=True,
         )
 
-    def play_mode_effect(self, mode: str) -> Mapping[str, Any]:
+    def play_mode_effect(self, mode: str, style: str = "diamond") -> Mapping[str, Any]:
         if mode not in ("office", "balanced", "turbo"):
             raise ValueError("unknown performance mode")
-        return _normalize(self._call("PlayModeEffect", {"mode": mode}), self.endpoint)
+        if style not in ("diamond", "circle", "legacy"):
+            raise ValueError("unknown mode effect style")
+        params = {"mode": mode}
+        if style != "diamond":
+            params["style"] = style
+        return _normalize(self._call("PlayModeEffect", params), self.endpoint)
 
 
 def keyboard_light_rows(payload: Mapping[str, Any]) -> list[tuple[str, str]]:

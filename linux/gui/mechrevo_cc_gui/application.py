@@ -19,7 +19,7 @@ from .session_controls import SessionRadios
 from .session_page import SessionControlsGroup
 from .hotkey_lifecycle import ManagedHotkeys
 from .hotkey_page import NativeHotkeysGroup
-from .ui_preferences import UiPreferences
+from .ui_preferences import MODE_STYLES, UiPreferences
 from .preview_client import PreviewClient
 from .daily_client import DailyClient
 from .preview_page import PreviewPage
@@ -667,10 +667,17 @@ class LightingPage(Adw.PreferencesPage):
             sensitive=preferences is not None and preferences.error is None)
         self._mode_effect_switch.set_name("mode-effect-switch")
         self._mode_effect_row = Adw.ActionRow(title="性能键切换灯效", subtitle="办公绿 · 均衡蓝 · 狂暴红")
-        self._mode_effect_row.set_tooltip_text("应用运行期间，实体模式变化播放一次双环扩散，随后恢复原灯效；关灯时不点亮。")
+        self._mode_effect_row.set_tooltip_text("应用运行期间，实体模式变化播放所选灯效，随后恢复原灯效；关灯时不点亮。")
         self._mode_effect_row.add_suffix(self._mode_effect_switch)
         self._mode_effect_switch.connect("state-set", self._set_mode_effects)
         self._firmware_group.add(self._mode_effect_row)
+        style = preferences.values.get("mode_style", "diamond") if preferences else "diamond"
+        self._mode_style = Adw.ComboRow(
+            title="切换动画", model=Gtk.StringList.new(list(MODE_STYLES.values())),
+            selected=list(MODE_STYLES).index(style),
+            sensitive=self._mode_effect_switch.get_sensitive())
+        self._mode_style.connect("notify::selected", self._set_mode_style)
+        self._firmware_group.add(self._mode_style)
 
         self._ripple_group = Adw.PreferencesGroup(title="按键涟漪")
         self._ripple_state = Adw.ActionRow(title="涟漪状态", activatable=False)
@@ -937,6 +944,21 @@ class LightingPage(Adw.PreferencesPage):
             "direction": _dropdown_value(self._direction, FIRMWARE_DIRECTIONS),
             "reactive": self._reactive.get_active(),
         })
+
+    def _set_mode_style(self, row, _param):
+        if self._preferences is None:
+            return
+        styles = list(MODE_STYLES)
+        previous = self._preferences.values["mode_style"]
+        selected = styles[row.get_selected()]
+        if selected == previous:
+            return
+        try:
+            self._preferences.set("mode_style", selected)
+            row.set_subtitle("")
+        except Exception as error:
+            row.set_selected(styles.index(previous))
+            row.set_subtitle("保存失败：" + str(error))
 
     def _set_mode_effects(self, control, enabled):
         if self._preferences is None:
@@ -1386,7 +1408,9 @@ class MainWindow(Adw.ApplicationWindow):
                 if mode:
                     page = self._ensure_page("lighting")
                     if page._command_lifecycle.can_begin:
-                        page._submit("mode-effect", {"mode": mode})
+                        page._submit("mode-effect", {
+                            "mode": mode, "style": preferences.values["mode_style"],
+                        })
             model.connect(on_mode_change)
             on_mode_change(model.summary)
 

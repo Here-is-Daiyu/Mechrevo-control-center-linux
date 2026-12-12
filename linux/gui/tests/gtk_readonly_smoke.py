@@ -388,6 +388,9 @@ def main() -> int:
                     assert not page._mode_effect_switch.get_active()
                     page._mode_effect_switch.set_active(True)
                     assert application._preferences.values['mode_effects']
+                    assert page._mode_style.get_selected() == 0
+                    page._mode_style.set_selected(1)
+                    assert application._preferences.values["mode_style"] == "circle"
                     payload = dict(application._model.payload)
                     sync = dict(running=True, baseline_established=True, baseline_established_utc='2026-01-01T00:00:00+00:00',
                                 transitions=0, last_transition_utc=None, stable_oem_mode='office')

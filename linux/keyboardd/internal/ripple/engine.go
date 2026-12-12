@@ -101,6 +101,10 @@ type Engine struct {
 	last           time.Time
 	lastError      string
 	pulses         chan struct{}
+	pulseStyle     string
+	layoutCenter   [2]float64
+	pulseCenter    [2]float64
+	pulseReach     float64
 	pulseColor     [3]byte
 	pulseStart     time.Time
 }
@@ -146,6 +150,7 @@ func normalize(config Config) Config {
 
 func (e *Engine) prepareSamples(layout *keymap.Layout) {
 	minX, minY, maxX, maxY := layout.Bounds()
+	e.layoutCenter = [2]float64{(minX + maxX) / 2, (minY + maxY) / 2}
 	for name, key := range layout.ByName {
 		item := sample{
 			led: key.LED,
@@ -288,16 +293,34 @@ func (e *Engine) Press(name string) {
 	}
 }
 
-// ModePulse is a brief dual-ring/scanline overlay on the existing renderer.
+// ModePulse overlays a temporary performance-mode animation.
 // It changes neither the saved effect nor the selected palette or brightness.
-func (e *Engine) ModePulse(color [3]byte) {
+func (e *Engine) ModePulse(color [3]byte, style string) {
 	e.mu.Lock()
+	e.pulseStyle = style
+	e.pulseCenter = e.layoutCenter
+	if origin, ok := e.byName["ROTATE"]; style == "legacy" && ok {
+		e.pulseCenter = origin.center
+	}
+	e.pulseReach = 0
+	for _, key := range e.samples {
+		e.pulseReach = math.Max(e.pulseReach, e.pulseDistance(key))
+	}
 	e.pulseColor, e.pulseStart = color, time.Now()
 	e.mu.Unlock()
 	select {
 	case e.pulses <- struct{}{}:
 	default:
 	}
+}
+
+func (e *Engine) pulseDistance(key sample) float64 {
+	dx := key.center[0] - e.pulseCenter[0]
+	dy := key.center[1] - e.pulseCenter[1]
+	if e.pulseStyle == "diamond" {
+		return math.Abs(dx) + math.Abs(dy)
+	}
+	return math.Hypot(dx, dy)
 }
 
 func (e *Engine) CancelModePulse() {
@@ -415,16 +438,13 @@ func (e *Engine) render(now time.Time) (usb.Frame, bool) {
 	for _, key := range e.samples {
 		var channels [3]float64
 		if pulseActive {
-			// Start at the physical macro key's top row and sweep in opposite
-			// directions, with bright cores and a fading mode-colored trail.
-			origin, ok := e.byName["ROTATE"]
-			if !ok {
-				origin = e.samples[0]
-			}
-			distance := math.Hypot(key.center[0]-origin.center[0], key.center[1]-origin.center[1])
-			radius := pulseAge * (e.diagonal + e.pitch) / 1.2
+			distance := e.pulseDistance(key)
+			radius := pulseAge * e.pulseReach / 1.2
 			ring := math.Exp(-math.Pow((distance-radius)/(e.pitch*0.8), 2))
-			echo := 0.45 * math.Exp(-math.Pow((distance-radius+e.pitch*2)/(e.pitch*0.7), 2))
+			echo := 0.0
+			if e.pulseStyle == "legacy" {
+				echo = 0.45 * math.Exp(-math.Pow((distance-radius+e.pitch*2)/(e.pitch*0.7), 2))
+			}
 			fade := math.Min(1, (1.5-pulseAge)/0.3)
 			for channel := range channels {
 				channels[channel] = math.Min(255, (float64(e.pulseColor[channel])*(ring+echo)+90*math.Pow(ring, 4))*fade)

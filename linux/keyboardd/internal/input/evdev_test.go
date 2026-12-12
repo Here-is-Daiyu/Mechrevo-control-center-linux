@@ -439,3 +439,24 @@ func TestDroppedDeviceStatusIsRetriedOnNextReconcile(t *testing.T) {
 		t.Fatal("monitor did not stop")
 	}
 }
+
+func TestCopilotRippleAndOrdinaryModifiers(t *testing.T) {
+	var encoded bytes.Buffer
+	for _, code := range []uint16{125, 42, 193, 42, 125, 30, 54} {
+		for _, event := range []inputEvent{{Type: eventKey, Code: code, Value: 1}, {}} {
+			if err := binary.Write(&encoded, binary.LittleEndian, event); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	out := make(chan Activity, 8)
+	decode(&encoded, out)
+	close(out)
+	var keys []string
+	for activity := range out {
+		keys = append(keys, activity.PhysicalKey)
+	}
+	if fmt.Sprint(keys) != "[COPILOT LEFTSHIFT LEFTMETA A RIGHTSHIFT]" {
+		t.Fatalf("unexpected ripple origins %v", keys)
+	}
+}

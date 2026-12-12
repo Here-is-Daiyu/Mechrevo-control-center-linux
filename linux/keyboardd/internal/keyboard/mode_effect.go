@@ -20,6 +20,16 @@ var modeColors = map[string][3]byte{
 // PlayModeEffect is a named, RAM-only animation. The opt-in and physical-edge
 // selection belong to the session observer; no raw HID or EC input is accepted.
 func (c *Controller) PlayModeEffect(mode string) (Status, error) {
+	return c.PlayModeEffectStyle(mode, "diamond")
+}
+
+func (c *Controller) PlayModeEffectStyle(mode, style string) (Status, error) {
+	if style == "" {
+		style = "diamond"
+	}
+	if style != "diamond" && style != "circle" && style != "legacy" {
+		return Status{}, fmt.Errorf("unknown mode effect style")
+	}
 	color, ok := modeColors[mode]
 	if !ok {
 		return Status{}, fmt.Errorf("unknown performance mode")
@@ -57,7 +67,7 @@ func (c *Controller) PlayModeEffect(mode string) (Status, error) {
 		c.renderer, c.modeEffectSnapshot = engine, snapshot
 	}
 	c.modeEffect = ModeEffectStatus{Active: true, Mode: mode}
-	c.renderer.ModePulse(color)
+	c.renderer.ModePulse(color, style)
 	generation := c.modeEffectGeneration
 	c.modeEffectTimer = time.AfterFunc(1600*time.Millisecond, func() {
 		c.mu.Lock()

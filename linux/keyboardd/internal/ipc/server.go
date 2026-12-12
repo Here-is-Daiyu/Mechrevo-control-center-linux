@@ -144,16 +144,17 @@ func (s *Server) Dispatch(request Request) Response {
 		}
 	case "PlayModeEffect":
 		var params struct {
-			Mode string `json:"mode"`
+			Mode  string `json:"mode"`
+			Style string `json:"style"`
 		}
 		if err = decodeStrict(request.Params, &params); err == nil {
 			player, ok := s.controller.(interface {
-				PlayModeEffect(string) (keyboard.Status, error)
+				PlayModeEffectStyle(string, string) (keyboard.Status, error)
 			})
 			if !ok {
 				err = fmt.Errorf("mode effect unavailable")
 			} else {
-				status, err = player.PlayModeEffect(params.Mode)
+				status, err = player.PlayModeEffectStyle(params.Mode, params.Style)
 			}
 		}
 	default:

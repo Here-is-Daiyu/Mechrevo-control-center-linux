@@ -226,6 +226,17 @@ func decode(reader io.Reader, output chan<- Activity) {
 }
 
 func decodeKind(reader io.Reader, output chan<- Activity, kind string) {
+	emit := func(key string) {
+		select {
+		case output <- Activity{PhysicalKey: key}:
+		default:
+		}
+	}
+	if kind == "keyboard" {
+		chord := &copilotChord{emit: emit}
+		defer chord.finish()
+		emit = chord.press
+	}
 	for {
 		var event inputEvent
 		if err := binary.Read(reader, binary.LittleEndian, &event); err != nil {
@@ -254,11 +265,71 @@ func decodeKind(reader io.Reader, output chan<- Activity, kind string) {
 				activity.PhysicalKey = keyNames[event.Code]
 			}
 		}
-		select {
-		case output <- activity:
-		default:
+		emit(activity.PhysicalKey)
+	}
+}
+
+// The built-in keyboard sends Super+Shift+F23 for one Copilot press.
+// Hold only the possible prefix on this device, across evdev SYN frames.
+const copilotWindow = 30 * time.Millisecond
+
+type copilotChord struct {
+	mu      sync.Mutex
+	emit    func(string)
+	pending []string
+	timer   *time.Timer
+}
+
+func (c *copilotChord) flush() {
+	for _, key := range c.pending {
+		c.emit(key)
+	}
+	c.pending = nil
+	c.timer = nil
+}
+
+func (c *copilotChord) finish() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.timer != nil {
+		c.timer.Stop()
+		c.flush()
+	}
+}
+
+func (c *copilotChord) press(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	meta := key == "LEFTMETA" || key == "RIGHTMETA"
+	shift := key == "LEFTSHIFT" || key == "RIGHTSHIFT"
+	if len(c.pending) == 1 && (meta || shift) {
+		firstIsMeta := strings.HasSuffix(c.pending[0], "META")
+		if firstIsMeta != meta {
+			c.pending = append(c.pending, key)
+			return
 		}
 	}
+	if c.timer != nil {
+		c.timer.Stop()
+		if len(c.pending) == 2 && key == "COPILOT" {
+			c.pending = nil
+		}
+		c.flush()
+	}
+	if !meta && !shift {
+		c.emit(key)
+		return
+	}
+	c.pending = []string{key}
+	var timer *time.Timer
+	timer = time.AfterFunc(copilotWindow, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.timer == timer {
+			c.flush()
+		}
+	})
+	c.timer = timer
 }
 
 func activityDevices() []string {

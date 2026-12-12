@@ -121,6 +121,10 @@ def install(
             Path("usr/share/dbus-1/system.d/org.mechrevo.ControlCenter1.conf"), 0o644,
         ),
         (
+            PACKAGING / "90-mechrevo-mro57-keyboard.hwdb",
+            Path("usr/lib/udev/hwdb.d/90-mechrevo-mro57-keyboard.hwdb"), 0o644,
+        ),
+        (
             PACKAGING / "70-mechrevo-control-center-ite8291.rules",
             Path("usr/lib/udev/rules.d/70-mechrevo-control-center-ite8291.rules"), 0o644,
         ),

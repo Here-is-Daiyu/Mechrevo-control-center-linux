@@ -148,13 +148,32 @@ func TestStopBeforeStartReturnsAndRejectsLateStart(t *testing.T) {
 	}
 }
 
+func TestDiamondPulseStartsAtCenterAndReachesEqualManhattanDistancesTogether(t *testing.T) {
+	engine, err := New(&fakeHardware{}, &keymap.Layout{ByName: map[string]keymap.KeyInfo{
+		"ROTATE":   {LED: [2]int{0, 0}, Phys: [4]float64{0, 0, 10, 10}},
+		"Center":   {LED: [2]int{0, 1}, Phys: [4]float64{20, 20, 10, 10}},
+		"Axis":     {LED: [2]int{0, 2}, Phys: [4]float64{40, 20, 10, 10}},
+		"Diagonal": {LED: [2]int{0, 3}, Phys: [4]float64{30, 30, 10, 10}},
+		"Corner":   {LED: [2]int{0, 4}, Phys: [4]float64{40, 40, 10, 10}},
+	}}, DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.ModePulse([3]byte{255, 40, 65}, "diamond")
+	start, _ := engine.render(engine.pulseStart)
+	mid, _ := engine.render(engine.pulseStart.Add(600 * time.Millisecond))
+	if start[0][1][0] <= start[0][0][0] || mid[0][2] != mid[0][3] || mid[0][2][0] <= mid[0][1][0] {
+		t.Fatalf("unexpected diamond progression: %v -> %v", start[0], mid[0])
+	}
+}
+
 func TestModePulseColorExpansionExpiryAndCancel(t *testing.T) {
 	engine := newTestEngine(t)
 	engine.CancelModePulse()
 	if len(engine.pulses) != 0 {
 		t.Fatal("cancelling an absent overlay scheduled an unsolicited HID frame")
 	}
-	engine.ModePulse([3]byte{40, 140, 255})
+	engine.ModePulse([3]byte{40, 140, 255}, "diamond")
 	start := engine.pulseStart
 	frame, active := engine.render(start)
 	color := frame[0][0]
@@ -165,7 +184,7 @@ func TestModePulseColorExpansionExpiryAndCancel(t *testing.T) {
 	if active || frame != (usb.Frame{}) {
 		t.Fatal("overlay did not expire")
 	}
-	engine.ModePulse([3]byte{255, 40, 65})
+	engine.ModePulse([3]byte{255, 40, 65}, "legacy")
 	engine.CancelModePulse()
 	// Even a previously queued loop wake-up cannot re-create cancelled state.
 	<-engine.pulses

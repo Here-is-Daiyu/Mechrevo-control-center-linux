@@ -146,7 +146,7 @@ def smoke():
             # Exercise switches through state-set, persisted values, and debounced delivery.
             page._notification_switches["state_notifications"].emit("state-set", False)
             page._notification_switches["desktop_notifications"].emit("state-set", True)
-            assert UiPreferences(preferences.path).values == {"state_notifications": False, "desktop_notifications": True, "mode_effects": False}
+            assert UiPreferences(preferences.path).values == {"state_notifications": False, "desktop_notifications": True, "mode_effects": False, "mode_style": "diamond"}
             # A failed atomic save must also restore the visible switch.
             switch = page._notification_switches["desktop_notifications"]
             with mock.patch.object(preferences, "set", side_effect=OSError("fixture full")) as save:
