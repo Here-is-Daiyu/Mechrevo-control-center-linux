@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from .model import connect_visible
 from gi.repository import Adw, GLib, Gtk
 
 from mechrevo_cc.curve_optimizer import HELPER, PROFILE, ZERO, parse_core_values, startup_enabled
@@ -73,7 +74,7 @@ class CurveOptimizerGroup(Adw.PreferencesGroup):
         self.boot_row.add_suffix(self.boot_switch)
         self.boot_row.set_activatable_widget(self.boot_switch)
         self.add(self.boot_row)
-        model.connect(lambda _summary: self.refresh())
+        connect_visible(self, model, lambda _summary: self.refresh())
         self.refresh()
 
     def refresh(self):

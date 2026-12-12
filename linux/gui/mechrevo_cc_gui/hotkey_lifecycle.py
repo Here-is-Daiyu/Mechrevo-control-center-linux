@@ -65,6 +65,7 @@ class ManagedHotkeys:
             if schema in control.settings:
                 targets[action] = (control.settings[schema], key)
         if MEDIA in control.settings:
+            targets["control-center-static"] = (control.settings[MEDIA], "control-center-static")
             targets["display-paths"] = (control.settings[MEDIA], "custom-keybindings")
         if control.display_settings is not None:
             for key in DISPLAY_FIELDS:
@@ -114,9 +115,34 @@ class ManagedHotkeys:
         finally:
             Gio.Settings.sync()
 
+    def _remove_old_rotation_binding(self, state):
+        from .session_hotkeys import ROTATION_FIELDS, ROTATION_PATH
+        custom = self.control.rotation_settings
+        media = self.control.settings.get(MEDIA)
+        if custom is None or media is None:
+            return
+        fields = {key: custom.get_string(key) for key in ROTATION_FIELDS}
+        paths = list(media.get_strv("custom-keybindings"))
+        if ROTATION_PATH in paths and fields in (ROTATION_FIELDS, {**ROTATION_FIELDS, "binding": "0x298"}):
+            if not media.set_strv("custom-keybindings", [p for p in paths if p != ROTATION_PATH]):
+                raise RuntimeError("无法解除旧版旋转键绑定")
+        key = "control-center-static"
+        if key in state["keys"]:
+            mutter = self.control.settings.get("org.gnome.mutter.keybindings")
+            if mutter is not None:
+                bindings = list(mutter.get_strv("rotate-monitor"))
+                if "0xbf" in bindings and not mutter.set_strv("rotate-monitor", [v for v in bindings if v != "0xbf"]):
+                    raise RuntimeError("无法解除旧版旋转动作")
+            if not media.get_strv(key):
+                media.reset(key)
+            del state["keys"][key]
+            self._save(state)
+        Gio.Settings.sync()
+
     def configure(self):
         with self._locked():
             state = self._read()
+            self._remove_old_rotation_binding(state)
             results = {}
             for action in ACTIONS:
                 # Login and upgrade respect later user edits, rather than replaying settings.

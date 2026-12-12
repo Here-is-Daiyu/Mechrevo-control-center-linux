@@ -602,6 +602,8 @@ def _current_value(payload: Mapping[str, Any], feature_key: str) -> tuple[str, b
     if feature_key == "input_screen_rotation_hotkey":
         value = backend.get("screen_flip_hotkey")
         active = value == "active" if isinstance(value, str) else None
+        if value == "daily-f13":
+            return "F13", True
         if value == "active":
             return "unsafe-shared-wmi-owner-active", True
         if value == "disabled":
@@ -823,6 +825,16 @@ def lighting_capability_rows(
         )
         for capability in LIGHTING_CAPABILITIES
     ]
+
+
+def connect_visible(widget, model, callback):
+    """Render the latest snapshot on map and subsequent visible publications."""
+    def on_status(summary):
+        if widget.get_mapped():
+            callback(summary)
+
+    model.connect(on_status)
+    widget.connect("map", lambda *_: callback(model.summary))
 
 
 class PollingModel:

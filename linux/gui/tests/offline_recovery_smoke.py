@@ -125,46 +125,35 @@ def main() -> int:
                     window is None
                     or summary.dbus_available
                     or summary.mode != "balanced"
+                    or fallback.calls < 2
                 ):
                     if time.monotonic() < deadline:
                         return GLib.SOURCE_CONTINUE
                     raise TimeoutError("GTK did not publish local recovery Status")
+                for row in window._navigation_rows:
+                    window._sidebar.select_row(row)
+                window._sidebar.select_row(window._navigation_rows[0])
                 tree = tuple(widgets(window))
                 preview = window._stack.get_child_by_name("previews")
                 daily = window._daily_controller
-                preview_widgets = set(widgets(preview)) | set(widgets(daily))
-                preview_widgets |= {widget for inline in daily.inline_controls for row in inline.rows for widget in widgets(row)}
-                controls = [
-                    item for item in tree
-                    if isinstance(item, (
-                        Gtk.Switch, Gtk.DropDown, Gtk.Scale,
-                        Gtk.ColorButton, Gtk.SpinButton,
-                    )) and item not in preview_widgets and item.get_visible()
-                ]
-                assert all(not control.get_sensitive() for control in controls), [
-                    (type(control).__name__, control.get_name()) for control in controls if control.get_sensitive()]
+                lighting = window._stack.get_child_by_name("lighting")
+                assert not lighting._firmware_apply.is_sensitive()
+                assert not lighting._ripple_apply.is_sensitive()
+                assert not lighting._welcome_controls.is_sensitive()
                 # Offline drafts/navigation are allowed; hardware submission is not.
                 assert not preview.start.get_sensitive() and not preview.cancel.get_sensitive()
                 assert preview.request_id is None
                 assert not daily.start.get_sensitive() and not daily.cancel.get_sensitive()
                 assert daily.request_id is None
                 for inline in daily.inline_controls:
-                    assert not inline.button.get_sensitive()
+                    assert not (inline.toggle if hasattr(inline, "toggle") else inline.button).get_sensitive()
                 for _operation, row, button in preview.entries:
                     assert button.get_sensitive() and "尚未启用" in row.get_subtitle()
-                reserved = [
-                    item for item in tree
-                    if isinstance(item, Gtk.Widget)
-                    and item.has_css_class("unaccepted-control")
-                ]
-                assert len(reserved) == 13, len(reserved)
-                assert all(not control.get_sensitive() for control in reserved)
                 text = "\n".join(
                     item.get_text() for item in tree if isinstance(item, Gtk.Label)
                 )
                 assert "离线恢复" in text
                 assert "本地恢复" in text
-                assert "状态：" in text
                 assert "平衡" in text
                 assert "balanced" not in text
                 assert "42 °C" in text

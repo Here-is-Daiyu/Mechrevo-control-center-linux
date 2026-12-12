@@ -95,7 +95,7 @@ FEATURE_NOTES = {
     "input_fn_key_lock": "日用控制组件提供 Fn 优先模式；多媒体优先的物理行为仍待验证",
     "input_copilot_key_lock": "固件位不影响 Linux 按键事件，暂按软件功能处理",
     "system_function_key_osd": "原厂全局浮层未接入；Fn / Win 提示设置见下方",
-    "input_keyboard_remapping": "检测到 uinput，映射策略尚未接入",
+    "input_keyboard_remapping": "键盘映射策略尚未接入",
     "input_screen_rotation_hotkey": (
         "短时 D2 → KEY_ROTATE_DISPLAY → GNOME Wayland 已验证；"
         "常驻 AP/WMI 所有权会截获原厂性能键，因此生产配置固定关闭"
@@ -441,8 +441,10 @@ def capability_detail_zh(view: Any) -> str:
         note = "内核控制模块未加载；标准 Linux 状态仍可查看"
     elif view.feature_key.startswith("keyboard_light_") and view.status == "available":
         note = "每次操作均由键盘 daemon 完成 HID 0x88 回读确认"
+    elif view.feature_key == "input_screen_rotation_hotkey" and view.value == "F13":
+        note = "按下实体键发送 F13；桌面动作由用户自行绑定"
     elif view.feature_key == "input_screen_rotation_hotkey" and view.active is True:
-        note = "处理器已启用；新版宏键模式发送 KEY_MACRO1，性能键由共享分发器处理"
+        note = "处理器已启用；新版宏键模式发送 KEY_F13，性能键由共享分发器处理"
     elif view.feature_key == "input_screen_rotation_hotkey":
         note = (
             "已验证旋转键与性能键同窗分发；"
@@ -477,9 +479,24 @@ def capability_detail_zh(view: Any) -> str:
 
 def capability_subtitle_zh(view: Any) -> str:
     """One line for daily use; raw capability evidence stays in diagnostics."""
+    if view.feature_key == "input_touchpad_hotkey":
+        return "原厂许可位缺少可靠回读；Fn+F5 可在系统快捷键中适配"
+    if view.feature_key == "input_copilot_key_lock":
+        state = {True: "固件锁位置位", False: "固件锁位清除"}.get(view.active, "固件锁位未知")
+        return state + " · 尚未确认能拦截 Linux 按键"
+    if view.feature_key == "system_function_key_osd":
+        return "支持 Fn / Win 状态变化通知；原厂全局浮层未接入"
+    if view.feature_key == "input_keyboard_remapping":
+        if view.value.endswith("uinput unavailable"):
+            return "当前未检测到 uinput；键盘映射未接入"
+        if view.value.endswith("uinput available"):
+            return "已检测到 uinput；键盘映射未接入"
+        return "uinput 状态未知；键盘映射未接入"
     if view.feature_key == "input_screen_rotation_hotkey":
+        if view.value == "F13":
+            return "按下发送 F13"
         if view.active is True:
-            return "旋转处理器已启用 · 宏键动作见系统快捷键"
+            return "短时验证处理器已启用"
         if view.active is False:
             return "保留原厂性能键 · 旋转快捷键已停用"
         return "旋转处理器状态未知"

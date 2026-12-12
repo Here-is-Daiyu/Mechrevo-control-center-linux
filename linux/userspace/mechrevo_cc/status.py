@@ -230,8 +230,13 @@ def _thermal_status(nvidia: dict[str, Any], *, sample_nvidia: bool = True) -> di
     }
 
 
-def machine_status() -> dict[str, Any]:
-    actual = {name: _read(DMI_ROOT / name) for name in EXPECTED_DMI}
+def read_dmi_identity() -> dict[str, str | None]:
+    return {name: _read(DMI_ROOT / name) for name in EXPECTED_DMI}
+
+
+def machine_status(actual: dict[str, str | None] | None = None) -> dict[str, Any]:
+    if actual is None:
+        actual = read_dmi_identity()
     mismatches = {
         name: {"expected": expected, "actual": actual[name]}
         for name, expected in EXPECTED_DMI.items()
@@ -589,7 +594,9 @@ def feature_matrix(machine: dict[str, Any], backend: dict[str, Any],
         "read-only-gui-broker-pending" if platform_read else "unavailable"
     )
     screen_flip_state = str(backend.get("screen_flip_hotkey") or "unavailable")
-    if screen_flip_state == "active":
+    if screen_flip_state == "daily-f13":
+        screen_flip_capability = "available"
+    elif screen_flip_state == "active":
         screen_flip_capability = (
             "blocked-unsafe-shared-wmi-owner-active-suppresses-oem-"
             "performance-key-disable-required"
@@ -750,9 +757,11 @@ def feature_matrix(machine: dict[str, Any], backend: dict[str, Any],
 
 
 def collect_status(
-    *, profile_sync_status: dict[str, Any] | None = None, probe_nvidia: bool = False
+    *, profile_sync_status: dict[str, Any] | None = None, probe_nvidia: bool = False,
+    legacy_conflicts: list[dict[str, Any]] | None = None,
+    dmi_identity: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
-    machine = machine_status()
+    machine = machine_status(dmi_identity)
     backend = backend_status()
     firmware = oem_magic_status()
     mux = firmware.get("mux", {})
@@ -760,7 +769,7 @@ def collect_status(
         firmware_mode=mux.get("mode") if firmware.get("available") and mux.get("known_value") else None,
         probe_nvidia=probe_nvidia,
     )
-    sync_processes = legacy_sync_processes()
+    sync_processes = legacy_sync_processes() if legacy_conflicts is None else legacy_conflicts
     profile_sync = dict(profile_sync_status or {
         "schema_version": 2,
         "owner": "mechrevo-control-center-system-service",

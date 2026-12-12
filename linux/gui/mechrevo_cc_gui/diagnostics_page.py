@@ -7,7 +7,7 @@ from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from .power_settings import AUDIO, apply_setting
 from . import authorized_helper
-from .model import capability_view, feature_rows
+from .model import capability_view, connect_visible, feature_rows
 from .ui_text import capability_subtitle_zh, feature_title, reason_text, status_text
 
 
@@ -90,6 +90,7 @@ class DiagnosticsPage(Adw.PreferencesPage):
         details.add(records)
         self._raw = Adw.ExpanderRow(title="运行时能力明细", use_markup=False)
         self._raw_rows = {}
+        self._raw.connect("notify::expanded", lambda *_: self._update(self._model.summary))
         details.add(self._raw)
         copy_row = Adw.ActionRow(title="诊断快照", subtitle="复制当前状态、能力和错误的原始 JSON。")
         copy_button = Gtk.Button(label="复制诊断信息", valign=Gtk.Align.CENTER)
@@ -99,7 +100,7 @@ class DiagnosticsPage(Adw.PreferencesPage):
         copy_row.add_suffix(copy_button)
         details.add(copy_row)
         self.add(details)
-        model.connect(self._update)
+        connect_visible(self, model, self._update)
         self._update(model.summary)
 
     def _manage_audio(self, operation):
@@ -199,8 +200,12 @@ class DiagnosticsPage(Adw.PreferencesPage):
         self._error.set_visible(summary.status_error != "None")
         self._error.set_subtitle(reason_text(summary.status_error))
 
+        features = payload.get("features")
+        count = len(features) if isinstance(features, Mapping) else 0
+        self._raw.set_subtitle(f"{count} 项 · 展开查看原始状态" if count else "等待状态数据")
+        if not self._raw.get_expanded():
+            return
         snapshot = feature_rows(payload)
-        self._raw.set_subtitle(f"{len(snapshot)} 项 · 展开查看原始状态" if snapshot else "等待状态数据")
         for key in self._raw_rows.keys() - {key for key, _state in snapshot}:
             self._raw.remove(self._raw_rows.pop(key))
         for key, raw_state in snapshot:
@@ -209,6 +214,8 @@ class DiagnosticsPage(Adw.PreferencesPage):
                 row = Adw.ActionRow(title=feature_title(key), use_markup=False)
                 self._raw.add_row(row)
                 self._raw_rows[key] = row
+                row.set_tooltip_text(key)
             view = capability_view(payload, key)
-            row.set_subtitle(f"{status_text(raw_state)} · {capability_subtitle_zh(view)}\n{raw_state}")
-            row.set_tooltip_text(key)
+            subtitle = f"{status_text(raw_state)} · {capability_subtitle_zh(view)}\n{raw_state}"
+            if row.get_subtitle() != subtitle:
+                row.set_subtitle(subtitle)

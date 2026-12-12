@@ -237,7 +237,7 @@ def gui_smoke(connection):
                     "enabled": True, "stale": False, "generation": generation},
                     "backend": {"available": True, "snapshot": {"win_key_locked": locked, "fn_key_enabled": False}}}
                 model.refresh()
-            assert inputs._sync.stable["input_windows_key_lock"] is True
+            assert inputs._notifications.sync.stable["input_windows_key_lock"] is True
             assert "input_windows_key_lock" not in inputs._rows  # inline control owns the visible state
             assert len(notices) == 1, notices
             inputs.close_background_work()
@@ -266,6 +266,7 @@ def gui_smoke(connection):
             draft.close_background_work()
             assert not fixture_settings.handlers
             main = MainWindow(None, model)
+            main._sidebar.select_row(next(row for row in main._navigation_rows if row.get_name() == "diagnostics"))
             shared = main._stack.get_child_by_name("previews")
             assert len(shared.entries) == 0
             main._stack.set_visible_child_name("diagnostics")

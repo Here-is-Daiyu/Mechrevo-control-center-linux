@@ -19,7 +19,7 @@ typedef uint64_t u64;
 #define ACPI_TYPE_ANY 0
 #define ACPI_TYPE_INTEGER 1
 #define ACPI_TYPE_BUFFER 3
-#define KEY_MACRO1 656
+#define KEY_F13 183
 #define KEY_ROTATE_DISPLAY 153
 #define min_t(type,a,b) ((type)(a)<(type)(b) ? (type)(a) : (type)(b))
 union acpi_object {
@@ -45,6 +45,7 @@ struct mcc_device {
     struct mcc_hotkey_dispatch_state hotkey_dispatch;
 };
 static struct mcc_device device;
+static bool daily_f13;
 static bool enable_shared_hotkey_dispatch, screen_flip_as_macro;
 static unsigned screen_flip_validation_seconds=5;
 static u64 now;
@@ -70,7 +71,7 @@ static int mcc_ec_update_bits_verified(struct mcc_device *m, int off, u8 mask, u
     return writes==fail_write ? -EIO : 0;
 }
 static void input_report_key(void *input, int key, int value) {
-    assert(input && key==KEY_MACRO1 && keys<4); values[keys++]=value;
+    assert(input && key==KEY_F13 && keys<4); values[keys++]=value;
 }
 static void input_sync(void *input) { assert(input); }
 static void mcc_hotkey_performance(struct mcc_device *m, struct mcc_hotkey_record *r,
@@ -103,7 +104,7 @@ int main(void) {
     union acpi_object data={.integer={ACPI_TYPE_INTEGER,0xd0}};
     reset(); mcc_screen_flip_notify(&wmi,&data);
     assert(keys==2 && values[0]==1 && values[1]==0 && !writes);
-    assert(device.hotkey_trace.events[0].action==MCC_HOTKEY_MACRO1_KEY);
+    assert(device.hotkey_trace.events[0].action==MCC_HOTKEY_F13_KEY);
     now+=1; mcc_screen_flip_notify(&wmi,&data);
     assert(keys==2 && device.hotkey_trace.events[1].action==MCC_HOTKEY_ROTATION_REPEAT);
     reset(); enable_shared_hotkey_dispatch=false; data.integer.value=0xb0;
@@ -161,5 +162,16 @@ int main(void) {
     assert(ap==0xa4 && !device.hotkey_dispatch.gate_restore_error);
     assert(!strcmp(mcc_hotkey_action_name(device.hotkey_trace.events[0].action),"record-only"));
     assert(!strcmp(mcc_hotkey_kind_name(device.hotkey_trace.events[0].kind),"unknown"));
+    reset(); daily_f13=true; enable_shared_hotkey_dispatch=screen_flip_as_macro=false;
+    ac_online=0; now=device.hotkey_dispatch.deadline_ns+1;
+    data.integer.value=0xc7; mcc_screen_flip_notify(&wmi,&data);
+    data.integer.value=0xd0; mcc_screen_flip_notify(&wmi,&data);
+    data.integer.value=0xb0; mcc_screen_flip_notify(&wmi,&data);
+    assert(keys==2 && values[0]==1 && values[1]==0 && perf_calls==1);
+    assert(!writes && device.screen_flip_ready);
+    device.screen_flip_ready=false;
+    data.integer.value=0xd0; mcc_screen_flip_notify(&wmi,&data);
+    data.integer.value=0xb0; mcc_screen_flip_notify(&wmi,&data);
+    assert(keys==2 && perf_calls==1 && device.hotkey_trace.total==3);
     return 0;
 }

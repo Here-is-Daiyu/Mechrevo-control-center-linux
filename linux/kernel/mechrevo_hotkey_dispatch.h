@@ -18,7 +18,7 @@ enum mcc_hotkey_action {
 	MCC_HOTKEY_RECORD_ONLY,
 	MCC_HOTKEY_INACTIVE,
 	MCC_HOTKEY_ROTATE_KEY,
-	MCC_HOTKEY_MACRO1_KEY,
+	MCC_HOTKEY_F13_KEY,
 	MCC_HOTKEY_PERFORMANCE_BLOCKED,
 	MCC_HOTKEY_PERFORMANCE_COMMITTED,
 	MCC_HOTKEY_PERFORMANCE_REPEAT,
@@ -72,7 +72,7 @@ static enum mcc_hotkey_action mcc_hotkey_route(enum mcc_hotkey_kind kind,
 		return MCC_HOTKEY_INACTIVE;
 	if (kind == MCC_HOTKEY_PERFORMANCE)
 		return MCC_HOTKEY_PERFORMANCE_BLOCKED;
-	return as_macro ? MCC_HOTKEY_MACRO1_KEY : MCC_HOTKEY_ROTATE_KEY;
+	return as_macro ? MCC_HOTKEY_F13_KEY : MCC_HOTKEY_ROTATE_KEY;
 }
 
 static void mcc_hotkey_record_event(struct mcc_hotkey_trace *trace,
@@ -104,7 +104,7 @@ static const char *mcc_hotkey_action_name(enum mcc_hotkey_action action)
 	switch (action) {
 	case MCC_HOTKEY_INACTIVE: return "inactive";
 	case MCC_HOTKEY_ROTATE_KEY: return "rotate-key";
-	case MCC_HOTKEY_MACRO1_KEY: return "macro1-key";
+	case MCC_HOTKEY_F13_KEY: return "f13-key";
 	case MCC_HOTKEY_PERFORMANCE_BLOCKED: return "performance-blocked";
 	case MCC_HOTKEY_PERFORMANCE_COMMITTED: return "performance-committed";
 	case MCC_HOTKEY_PERFORMANCE_REPEAT: return "performance-repeat";

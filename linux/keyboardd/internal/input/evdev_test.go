@@ -196,7 +196,7 @@ func TestOEMMacroAcceptsOnlyDedicatedMacroPress(t *testing.T) {
 	if len(out) != 1 || (<-out).PhysicalKey != "ROTATE" {
 		t.Fatal("unexpected OEM input accepted")
 	}
-	if keyNames[656] != "" || keyNames[190] != "" {
+	if keyNames[183] != "" || keyNames[656] != "" || keyNames[190] != "" {
 		t.Fatal("ordinary macro key became a ripple source")
 	}
 	layout, err := keymap.Load("../../assets/keymap_phys.json")

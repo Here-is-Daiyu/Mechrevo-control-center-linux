@@ -123,6 +123,21 @@ class _Invocation:
 
 
 class ServiceLifecycleTests(unittest.TestCase):
+    def test_display_inventory_expires_while_live_status_is_collected_each_time(self):
+        service = ReadonlyDbusService()
+        with (patch.object(service_module, "time") as clock,
+              patch.object(service_module, "read_dmi_identity") as dmi,
+              patch.object(service_module, "legacy_sync_processes", side_effect=[[], [{"pid": 5}]]) as scan,
+              patch.object(service_module, "collect_status") as collect):
+            for instant in (1, 2, 31):
+                clock.monotonic.return_value = instant
+                service._collect_status()
+            self.assertEqual(collect.call_count, 3)
+            self.assertEqual(dmi.call_count, 2)
+            self.assertEqual(scan.call_count, 2)
+            self.assertEqual([call.kwargs["legacy_conflicts"] for call in collect.call_args_list],
+                             [[], [], [{"pid": 5}]])
+
     def service(
         self,
         events: list[str],

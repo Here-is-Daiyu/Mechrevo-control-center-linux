@@ -29,6 +29,7 @@ from .mode_effect import ModeEffectObserver
 from .mux_page import MuxGroup
 from .curve_optimizer_page import CurveOptimizerGroup
 from .model import (
+    connect_visible,
     AsyncCommandLifecycle,
     CompositeStatusAdapter,
     PollingModel,
@@ -188,6 +189,7 @@ def _dropdown_value(
 class OverviewPage(Adw.PreferencesPage):
     def __init__(self, model: PollingModel) -> None:
         super().__init__(title="概览", icon_name="computer-symbolic")
+        self._rendered = {}
         self._model = model
         self._rows: dict[str, Adw.ActionRow] = {}
         self._values: dict[str, Gtk.Label] = {}
@@ -214,7 +216,7 @@ class OverviewPage(Adw.PreferencesPage):
         self.add(service_group)
         self.add(machine_group)
         self.add(telemetry_group)
-        model.connect(self._update)
+        connect_visible(self, model, self._update)
         self._update(model.summary)
 
     def _add_row(self, group: Adw.PreferencesGroup, key: str, title: str) -> None:
@@ -232,6 +234,10 @@ class OverviewPage(Adw.PreferencesPage):
         subtitle: str | None = None,
         style: str | None = None,
     ) -> None:
+        rendered = (value, subtitle, style)
+        if self._rendered.get(key) == rendered:
+            return
+        self._rendered[key] = rendered
         label = self._values[key]
         label.set_label(value)
         label.set_tooltip_text(value)
@@ -385,10 +391,11 @@ class CapabilityPage(Adw.PreferencesPage):
         icon_name: str,
     ) -> None:
         super().__init__(title=title, icon_name=icon_name)
+        self._rendered = {}
         self._model = model
         self._rows: dict[str, Adw.ActionRow] = {}
         self._values: dict[str, Gtk.Label] = {}
-        model.connect(lambda _summary: self._update())
+        connect_visible(self, model, lambda _summary: self._update())
 
     def add_section(self, title, features, *, description=None):
         group = Adw.PreferencesGroup(title=title)
@@ -407,6 +414,9 @@ class CapabilityPage(Adw.PreferencesPage):
     def _update(self) -> None:
         for feature_key, row in self._rows.items():
             view = capability_view(self._model.payload, feature_key, row.get_title())
+            if self._rendered.get(feature_key) == view:
+                continue
+            self._rendered[feature_key] = view
             state = status_text(view.status)
             self._values[feature_key].set_label(state)
             self._values[feature_key].set_tooltip_text(state)
@@ -422,7 +432,7 @@ class PerformanceTelemetryGroup(Adw.PreferencesGroup):
         self._gpu = Adw.ActionRow(title="显卡", use_markup=False)
         self.add(self._cpu)
         self.add(self._gpu)
-        model.connect(self._update)
+        connect_visible(self, model, self._update)
         self._update(model.summary)
 
     def _update(self, summary) -> None:
@@ -466,7 +476,7 @@ class BatteryStatusGroup(Adw.PreferencesGroup):
         self._threshold = Adw.ActionRow(title="系统充电阈值", use_markup=False)
         self._threshold.set_tooltip_text("只读显示 Linux 报告的阈值；读到数值不等于已验证停充。")
         self.add(self._threshold)
-        model.connect(lambda _summary: self._update())
+        connect_visible(self, model, lambda _summary: self._update())
         self._update()
 
     def _update(self):
@@ -612,7 +622,6 @@ class LightingPage(Adw.PreferencesPage):
         self._model = model
         self._keyboard_control = keyboard_control
         self._preferences = preferences
-        self._mode_observer = ModeEffectObserver()
         self._command_lifecycle = AsyncCommandLifecycle()
         self._firmware_initialized = False
         self._ripple_initialized = False
@@ -710,7 +719,7 @@ class LightingPage(Adw.PreferencesPage):
         details_row.add_row(self._status_group)
         details.add(details_row)
         self.add(details)
-        model.connect(lambda _summary: self._update())
+        connect_visible(self, model, lambda _summary: self._update())
         self._update()
 
     @staticmethod
@@ -804,11 +813,6 @@ class LightingPage(Adw.PreferencesPage):
         force_controls: bool = False,
     ) -> None:
         status = status_override or self._keyboard_status()
-        if self._preferences is not None and self._keyboard_control is not None:
-            mode = self._mode_observer.observe(self._model.payload,
-                enabled=self._preferences.values.get("mode_effects", False))
-            if mode and self._command_lifecycle.can_begin:
-                self._submit("mode-effect", {"mode": mode})
         available = bool(status.get("available"))
         connected = bool(status.get("connected"))
         mode = str(status.get("mode") or "")
@@ -1086,10 +1090,38 @@ class LightingPage(Adw.PreferencesPage):
         self._command_lifecycle.close()
 
 
+class InputNotifications:
+    def __init__(self, model, preferences, notify, desktop_notify):
+        self.closed = False
+        self.sync = InputStateSync()
+        self.preferences = preferences
+        self.notify = notify
+        self.desktop_notify = desktop_notify
+        model.connect(lambda _summary: self.observe(model.payload))
+        self.observe(model.payload)
+
+    def observe(self, payload):
+        if self.closed:
+            return
+        cache = _mapping(payload.get("status_cache"))
+        watched = {"input_windows_key_lock", "input_fn_key_lock"}
+        values = {key: capability_view(payload, key, feature_title(key)).active for key in watched}
+        cached = cache.get("enabled") is True
+        changes = self.sync.observe(values, source=payload.get("status_source"),
+            generation=cache.get("generation") if cached else id(payload),
+            fresh=not cache.get("stale", False) and not cache.get("last_error") and not payload.get("status_error"))
+        for key, enabled in changes:
+            text = feature_title(key) + ("：已开启" if enabled else "：已关闭")
+            if self.preferences is None or self.preferences.values["state_notifications"]:
+                self.notify(text)
+            if self.preferences is not None and self.preferences.values["desktop_notifications"]:
+                self.desktop_notify(text)
+
+
 class InputPage(Adw.PreferencesPage):
     def __init__(self, model: PollingModel, *, notify=None, touchpad=None, radios=None,
                  preferences=None, desktop_notify=None, daily_controller=None,
-                 hotkeys=None) -> None:
+                 hotkeys=None, notifications=None) -> None:
         super().__init__(title="设备与快捷键", icon_name="input-keyboard-symbolic")
         self._model = model
         if daily_controller is not None:
@@ -1100,7 +1132,6 @@ class InputPage(Adw.PreferencesPage):
             camera = Adw.PreferencesGroup(title="摄像头隐私")
             add_daily_control(daily_controller, camera, "webcam")
             self.add(camera)
-        self._sync = InputStateSync()
         self._notify = notify or (lambda text: None)
         self._native_hotkeys = NativeHotkeysGroup(hotkeys, self._notify) if hotkeys is not None else None
         if self._native_hotkeys is not None:
@@ -1108,6 +1139,8 @@ class InputPage(Adw.PreferencesPage):
         self._preferences = preferences
         self._preferences_updating = False
         self._desktop_notify = desktop_notify or (lambda text: None)
+        self._notifications = notifications or InputNotifications(
+            model, preferences, self._notify, self._desktop_notify)
         self._session_radios = SessionControlsGroup(radios) if radios is not None else None
         self._touchpad = touchpad
         self._touchpad_current = None
@@ -1118,6 +1151,7 @@ class InputPage(Adw.PreferencesPage):
         self._touchpad_unsubscribe = None
         self._closed = False
         self._rows: dict[str, Adw.ActionRow] = {}
+        self._rendered = {}
         self._state_labels: dict[str, Gtk.Label] = {}
         if self._session_radios is not None:
             self.add(self._session_radios)
@@ -1169,31 +1203,19 @@ class InputPage(Adw.PreferencesPage):
                 self._rows[key] = row
                 self._state_labels[key] = state
             self.add(group)
-        model.connect(lambda _summary: self._update())
+        connect_visible(self, model, lambda _summary: self._update())
         self._update()
 
     def _update(self) -> None:
         if self._closed:
             return
         payload = self._model.payload
-        cache = _mapping(payload.get("status_cache"))
         views = input_capability_rows(payload)
-        watched = {"input_windows_key_lock", "input_fn_key_lock"}
-        values = {cap.feature_key: view.active for cap, view in views if cap.feature_key in watched}
-        cached = cache.get("enabled") is True
-        changes = self._sync.observe(values, source=payload.get("status_source"),
-            generation=cache.get("generation") if cached else id(payload),
-            fresh=not cache.get("stale", False) and not cache.get("last_error") and not payload.get("status_error"))
-        for key, enabled in changes:
-            text = feature_title(key) + ("：已开启" if enabled else "：已关闭")
-            if self._preferences is None or self._preferences.values["state_notifications"]:
-                self._notify(text)
-            if self._preferences is not None and self._preferences.values["desktop_notifications"]:
-                self._desktop_notify(text)
         for capability, view in views:
             feature_key = capability.feature_key
-            if feature_key not in self._rows:
+            if feature_key not in self._rows or self._rendered.get(feature_key) == view:
                 continue
+            self._rendered[feature_key] = view
             row = self._rows[feature_key]
             row.set_subtitle(capability_subtitle_zh(view))
             row.set_tooltip_text(capability_detail_zh(view))
@@ -1274,6 +1296,7 @@ class InputPage(Adw.PreferencesPage):
 
     def close_background_work(self):
         self._closed = True
+        self._notifications.closed = True
         if self._native_hotkeys is not None:
             self._native_hotkeys.close()
         if self._session_radios is not None:
@@ -1323,30 +1346,49 @@ class MainWindow(Adw.ApplicationWindow):
         self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self._window_title = Adw.WindowTitle.new("概览", "机械革命控制中心")
 
-        lighting_page = LightingPage(model, keyboard_control, preferences)
-        preview_page = PreviewPage(preview_client, on_back=self._return_to_diagnostics)
-        daily_page = PreviewPage(daily_client, persistent=True)
-        input_page = InputPage(model, notify=lambda text: self._toast_overlay.add_toast(Adw.Toast.new(text)),
-                               touchpad=touchpad_control, radios=session_radios, preferences=preferences,
-                               desktop_notify=application.notify_input_state if application is not None else None,
-                               daily_controller=daily_page, hotkeys=native_hotkeys)
-        self._daily_controller = daily_page
-        self._background_pages = (lighting_page, preview_page, daily_page, input_page)
-        for operation in ("logo", "logo-on-lock"):
-            add_daily_control(daily_page, lighting_page._logo_group, operation)
-        pages = {
-            "overview": OverviewPage(model),
-            "performance": PerformancePage(model, daily_page),
-            "graphics": GraphicsPage(model, self),
-            "lighting": lighting_page,
-            "input": input_page,
-            "power": PowerPage(model, daily_page),
-            "diagnostics": DiagnosticsPage(model, self._copy_diagnostics, daily_page, preview_page, self._open_previews),
+        self._background_pages = []
+        self._daily_controller = None
+        def daily():
+            if self._daily_controller is None:
+                self._daily_controller = PreviewPage(daily_client, persistent=True)
+                self._background_pages.append(self._daily_controller)
+            return self._daily_controller
+
+        notify = lambda text: self._toast_overlay.add_toast(Adw.Toast.new(text))
+        self._notifications = InputNotifications(model, preferences, notify,
+            application.notify_input_state if application is not None else lambda text: None)
+
+        def lighting():
+            page = LightingPage(model, keyboard_control, preferences)
+            for operation in ("logo", "logo-on-lock"):
+                add_daily_control(daily(), page._logo_group, operation)
+            return page
+
+        self._page_factories = {
+            "overview": lambda: OverviewPage(model),
+            "performance": lambda: PerformancePage(model, daily()),
+            "graphics": lambda: GraphicsPage(model, self),
+            "lighting": lighting,
+            "input": lambda: InputPage(model, notify=notify, touchpad=touchpad_control,
+                radios=session_radios, preferences=preferences, notifications=self._notifications,
+                daily_controller=daily(), hotkeys=native_hotkeys),
+            "power": lambda: PowerPage(model, daily()),
+            "previews": lambda: PreviewPage(preview_client, on_back=self._return_to_diagnostics),
+            "diagnostics": lambda: DiagnosticsPage(model, self._copy_diagnostics, daily(),
+                self._ensure_page("previews"), self._open_previews),
         }
-        self._stack.add_titled(preview_page, "previews", "短时硬件预览")
-        for _section, entries in NAVIGATION:
-            for name, title, _icon in entries:
-                self._stack.add_titled(pages[name], name, title)
+        if preferences is not None and keyboard_control is not None:
+            observer = ModeEffectObserver()
+            def on_mode_change(_summary):
+                if self._notifications.closed:
+                    return
+                mode = observer.observe(model.payload, enabled=preferences.values.get("mode_effects", False))
+                if mode:
+                    page = self._ensure_page("lighting")
+                    if page._command_lifecycle.can_begin:
+                        page._submit("mode-effect", {"mode": mode})
+            model.connect(on_mode_change)
+            on_mode_change(model.summary)
 
         self._sidebar = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self._sidebar.set_size_request(210, -1)
@@ -1399,7 +1441,18 @@ class MainWindow(Adw.ApplicationWindow):
         self._toast_overlay.set_child(toolbar)
         self.set_content(self._toast_overlay)
 
+    def _ensure_page(self, name):
+        page = self._stack.get_child_by_name(name)
+        if page is None:
+            page = self._page_factories[name]()
+            del self._page_factories[name]
+            self._stack.add_named(page, name)
+            if hasattr(page, "close_background_work"):
+                self._background_pages.append(page)
+        return page
+
     def close_background_work(self) -> None:
+        self._notifications.closed = True
         for page in self._background_pages:
             page.close_background_work()
 
@@ -1423,6 +1476,7 @@ class MainWindow(Adw.ApplicationWindow):
         if row is None or not row.get_selectable():
             return
         name = row.get_name()
+        self._ensure_page(name)
         self._stack.set_visible_child_name(name)
         for _section, entries in NAVIGATION:
             for entry_name, title, _icon in entries:

@@ -141,7 +141,9 @@ def gtk_smoke(connection):
         from mechrevo_cc_gui.preview_page import PreviewPage
         from mechrevo_cc_gui.application import MainWindow
         from mechrevo_cc_gui.model import PollingModel
-        Adw.init(); context = GLib.MainContext.default()
+        Adw.init()
+        Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
+        context = GLib.MainContext.default()
         def pump(predicate):
             deadline = time.monotonic()+6
             while time.monotonic() < deadline:
@@ -231,6 +233,9 @@ def gtk_smoke(connection):
             slow_client = SlowStatusClient(bus_type=Gio.BusType.SESSION)
             main = MainWindow(None, model, daily_client=slow_client)
             main.present()
+            for row in main._navigation_rows:
+                main._sidebar.select_row(row)
+            main._sidebar.select_row(main._navigation_rows[0])
             shared = main._daily_controller
             pump(lambda: shared.available and not shared.busy)
             controls = {control.operation: control for control in shared.inline_controls}
@@ -299,6 +304,8 @@ def gtk_smoke(connection):
                 assert control.choice.get_sensitive() and control.dirty
                 control.reset.emit('clicked'); pump(lambda: not control.dirty)
                 # Open the real ComboRow popover and activate its list item.
+                pump(lambda: control.choice.get_mapped() and not main._stack.get_transition_running())
+                control.choice.grab_focus()
                 control.choice.activate()
                 pump(lambda: any(isinstance(w, Gtk.Popover) and w.get_mapped() for w in widgets(control.choice)))
                 popover = next(w for w in widgets(control.choice) if isinstance(w, Gtk.Popover) and w.get_mapped())

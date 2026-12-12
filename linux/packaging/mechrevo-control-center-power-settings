@@ -59,6 +59,25 @@ def charge(value, previous, remember):
         raise
 
 
+def ec_dispatch(target):
+    endpoint = Path("/sys/class/misc/mechrevo-canglong16x/device/ec_dispatch")
+    config = Path("/etc/modprobe.d/mechrevo-ec-dispatch.conf")
+    disabled = b"options mechrevo_canglong16x daily_ec_dispatch=0\n"
+    if existing(config) not in (None, disabled):
+        raise ValueError("已有自定义 EC 分发配置")
+    previous = endpoint.read_text().strip()
+    if previous not in ("0", "1"):
+        raise ValueError("无法确认 EC 分发状态")
+    endpoint.write_text(target)
+    try:
+        if endpoint.read_text().strip() != target:
+            raise ValueError("EC 分发状态回读不一致")
+        save(config, disabled if target == "0" else None)
+    except Exception:
+        endpoint.write_text(previous)
+        raise
+
+
 def audio(install):
     old = existing(AUDIO_CONF)
     if old not in (None, HOOK):
@@ -117,7 +136,9 @@ def main():
         if ((dmi / "board_name").read_text().strip() != "CANGLONG Series-X6xR55xY"
                 or (dmi / "bios_version").read_text().strip() != "N.1.40MRO57"):
             raise ValueError("当前机型或 BIOS 不匹配")
-        if args == ["restore-fan"]:
+        if args in (["ec-dispatch", "0"], ["ec-dispatch", "1"]):
+            ec_dispatch(args[1])
+        elif args == ["restore-fan"]:
             sys.path.insert(0, "/usr/lib/mechrevo-control-center/userspace")
             from mechrevo_cc.backend import Backend
             with Backend(writable=True) as backend:

@@ -206,7 +206,7 @@ def main() -> int:
             helper = runtime / "fixture-mux"
             helper.touch()
             helper.chmod(0o700)
-            model = SimpleNamespace(connect=lambda _callback: None, payload={
+            model = SimpleNamespace(connect=lambda _callback: None, summary=None, payload={
                 "machine": {"exact_match": True},
                 "backend": {"snapshot": {"supported": SUPPORT_MUX_WAKE_DGPU}},
                 "oem_firmware": {"mux": {"mode": "dgpu"}},
@@ -240,6 +240,26 @@ def main() -> int:
                     if time.monotonic() < deadline[0]:
                         return GLib.SOURCE_CONTINUE
                     raise TimeoutError("GTK did not publish cached D-Bus Status")
+                if not hotkeys_checked[0]:
+                    assert window._stack.get_pages().get_n_items() == 1
+                    overview = window._stack.get_visible_child()
+                    model = application._model
+                    snapshot = model.payload
+                    label = overview._values["mux"]
+                    with patch.object(label, "set_label", wraps=label.set_label) as draw:
+                        model._publish(snapshot)
+                        draw.assert_not_called()
+                    window._stack.set_transition_duration(0)
+                    window._sidebar.select_row(window._navigation_rows[1])
+                    assert not overview.get_mapped()
+                    model._publish(dict(snapshot, oem_firmware={"mux": {"mode": "hybrid"}}))
+                    assert label.get_label() == "独显直连"
+                    window._sidebar.select_row(window._navigation_rows[0])
+                    assert label.get_label() == "混合输出"
+                    model._publish(snapshot)
+                    for row in window._navigation_rows:
+                        window._sidebar.select_row(row)
+                    window._sidebar.select_row(window._navigation_rows[0])
                 tree = tuple(widgets(window))
                 if not hotkeys_checked[0]:
                     verify_mux_confirmation(window, tree)

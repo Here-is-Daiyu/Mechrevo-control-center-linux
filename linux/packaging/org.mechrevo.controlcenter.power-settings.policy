@@ -55,4 +55,15 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/mechrevo-control-center-power-settings</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">restore-fan</annotate>
   </action>
+  <action id="org.mechrevo.controlcenter.ec-dispatch">
+    <description>更改 EC 快捷键消息分发</description>
+    <message>更改 EC 快捷键消息分发需要管理员认证</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/mechrevo-control-center-power-settings</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">ec-dispatch</annotate>
+  </action>
 </policyconfig>

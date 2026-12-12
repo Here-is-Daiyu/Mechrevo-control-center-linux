@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import threading
+import time
 from typing import Any
 
 import gi
@@ -16,7 +17,8 @@ from .readonly_contract import ReadonlyContract, encode_response
 from .profile_sync import ProfileSyncWorker
 from .performance_evidence import PerformanceEvidence
 from .profile_sync_policy import SETTINGS_PATH
-from .status import collect_status
+from .software_profile import legacy_sync_processes
+from .status import collect_status, read_dmi_identity
 from .status_cache import StatusCache
 
 
@@ -52,13 +54,10 @@ class ReadonlyDbusService:
         profile_sync: ProfileSyncWorker | None = None,
     ) -> None:
         self.profile_sync = profile_sync
-        self.contract = contract or ReadonlyContract(
-            collector=lambda: collect_status(
-                profile_sync_status=(
-                    self.profile_sync.status() if self.profile_sync else None
-                )
-            )
-        )
+        self._dmi_identity = None
+        self._legacy_conflicts = []
+        self._next_inventory_refresh = 0.0
+        self.contract = contract or ReadonlyContract(collector=self._collect_status)
         self.status_cache = StatusCache(
             self.contract.status,
             self.contract.unavailable_status,
@@ -71,6 +70,18 @@ class ReadonlyDbusService:
         self._registration_id: int | None = None
         self._profile_sync_started = False
         self._status_cache_started = False
+
+    def _collect_status(self):
+        # This snapshot is for display. Lease admission performs its own live scan.
+        if time.monotonic() >= self._next_inventory_refresh:
+            self._dmi_identity = read_dmi_identity()
+            self._legacy_conflicts = legacy_sync_processes()
+            self._next_inventory_refresh = time.monotonic() + 30
+        return collect_status(
+            profile_sync_status=self.profile_sync.status() if self.profile_sync else None,
+            legacy_conflicts=self._legacy_conflicts,
+            dmi_identity=self._dmi_identity,
+        )
 
     def register(self, connection: Gio.DBusConnection) -> None:
         with self._lifecycle_lock:

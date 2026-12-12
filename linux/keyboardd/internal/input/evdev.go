@@ -67,7 +67,7 @@ var keyNames = map[uint16]string{
 }
 
 // This mapping is accepted only from the driver's dedicated BUS_HOST device.
-var oemKeyNames = map[uint16]string{656: "ROTATE", 190: "ROTATE"} // KEY_MACRO1 and legacy KEY_F20
+var oemKeyNames = map[uint16]string{656: "ROTATE", 190: "ROTATE"} // Legacy diagnostic keys only. Daily F13 has no lighting action.
 
 func Start(
 	ctx context.Context,

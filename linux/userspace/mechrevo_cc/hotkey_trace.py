@@ -4,7 +4,7 @@ from pathlib import Path
 
 BACKEND = Path("/sys/class/misc/mechrevo-canglong16x/device")
 KINDS = {"rotation", "performance", "unknown", "malformed"}
-ACTIONS = {"record-only", "inactive", "rotate-key", "f20-key", "macro1-key", "performance-blocked",
+ACTIONS = {"record-only", "inactive", "rotate-key", "f20-key", "macro1-key", "f13-key", "performance-blocked",
            "performance-committed", "performance-repeat", "performance-busy",
            "performance-rejected", "performance-failed", "rotation-repeat"}
 

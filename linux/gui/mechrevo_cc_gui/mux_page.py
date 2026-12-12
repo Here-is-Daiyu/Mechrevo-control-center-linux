@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from .model import connect_visible
 from gi.repository import Adw, GLib, Gtk
 
 from mechrevo_cc.backend import SUPPORT_MUX_WAKE_DGPU
@@ -26,7 +27,7 @@ class MuxGroup(Adw.PreferencesGroup):
         self.action.connect('clicked', self.confirm)
         self.row.add_suffix(self.action)
         self.add(self.row)
-        model.connect(lambda _summary: self.refresh())
+        connect_visible(self, model, lambda _summary: self.refresh())
         self.refresh()
 
     def refresh(self):
