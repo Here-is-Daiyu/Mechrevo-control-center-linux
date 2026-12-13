@@ -602,6 +602,8 @@ def _current_value(payload: Mapping[str, Any], feature_key: str) -> tuple[str, b
     if feature_key == "input_screen_rotation_hotkey":
         value = backend.get("screen_flip_hotkey")
         active = value == "active" if isinstance(value, str) else None
+        if value == "daily-f19":
+            return "F19", True
         if value == "daily-f13":
             return "F13", True
         if value == "active":

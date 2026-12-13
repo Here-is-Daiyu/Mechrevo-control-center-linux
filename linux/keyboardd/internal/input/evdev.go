@@ -67,7 +67,7 @@ var keyNames = map[uint16]string{
 }
 
 // This mapping is accepted only from the driver's dedicated BUS_HOST device.
-var oemKeyNames = map[uint16]string{656: "ROTATE", 190: "ROTATE"} // Legacy diagnostic keys only. Daily F13 has no lighting action.
+var oemKeyNames = map[uint16]string{183: "ROTATE", 189: "ROTATE", 190: "ROTATE", 656: "ROTATE"}
 
 func Start(
 	ctx context.Context,
@@ -232,8 +232,9 @@ func decodeKind(reader io.Reader, output chan<- Activity, kind string) {
 		default:
 		}
 	}
+	var fnDown bool
 	if kind == "keyboard" {
-		chord := &copilotChord{emit: emit}
+		chord := &keyboardChord{emit: emit}
 		defer chord.finish()
 		emit = chord.press
 	}
@@ -245,6 +246,14 @@ func decodeKind(reader io.Reader, output chan<- Activity, kind string) {
 				log.Printf("evdev read stopped: %v", err)
 			}
 			return
+		}
+		if kind == "keyboard" && event.Type == eventKey && event.Code == 464 {
+			if event.Value == 1 && fnDown {
+				continue
+			}
+			if event.Value == 0 || event.Value == 1 {
+				fnDown = event.Value == 1
+			}
 		}
 		// BTN_* starts at 0x100. Fn and other KEY_* events above that
 		// boundary are accepted only when they map to the physical keyboard.
@@ -263,24 +272,27 @@ func decodeKind(reader io.Reader, output chan<- Activity, kind string) {
 		} else {
 			if event.Value == 1 {
 				activity.PhysicalKey = keyNames[event.Code]
+				if event.Code == 194 {
+					activity.PhysicalKey = "F24"
+				}
 			}
 		}
 		emit(activity.PhysicalKey)
 	}
 }
 
-// The built-in keyboard sends Super+Shift+F23 for one Copilot press.
+// Firmware emits Super+P, Super+Ctrl+F24 and Super+Shift+F23 for F3, F5 and Copilot.
 // Hold only the possible prefix on this device, across evdev SYN frames.
-const copilotWindow = 30 * time.Millisecond
+const chordWindow = 30 * time.Millisecond
 
-type copilotChord struct {
+type keyboardChord struct {
 	mu      sync.Mutex
 	emit    func(string)
 	pending []string
 	timer   *time.Timer
 }
 
-func (c *copilotChord) flush() {
+func (c *keyboardChord) flush() {
 	for _, key := range c.pending {
 		c.emit(key)
 	}
@@ -288,7 +300,7 @@ func (c *copilotChord) flush() {
 	c.timer = nil
 }
 
-func (c *copilotChord) finish() {
+func (c *keyboardChord) finish() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.timer != nil {
@@ -297,32 +309,46 @@ func (c *copilotChord) finish() {
 	}
 }
 
-func (c *copilotChord) press(key string) {
+func (c *keyboardChord) press(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	meta := key == "LEFTMETA" || key == "RIGHTMETA"
-	shift := key == "LEFTSHIFT" || key == "RIGHTSHIFT"
-	if len(c.pending) == 1 && (meta || shift) {
-		firstIsMeta := strings.HasSuffix(c.pending[0], "META")
-		if firstIsMeta != meta {
+	modifier := meta || strings.HasSuffix(key, "SHIFT") || strings.HasSuffix(key, "CTRL")
+	if len(c.pending) == 1 {
+		firstMeta := strings.HasSuffix(c.pending[0], "META")
+		if modifier && firstMeta != meta {
 			c.pending = append(c.pending, key)
 			return
+		}
+		if firstMeta && key == "P" {
+			c.pending = nil
+			key = "F3"
 		}
 	}
 	if c.timer != nil {
 		c.timer.Stop()
-		if len(c.pending) == 2 && key == "COPILOT" {
-			c.pending = nil
+		if len(c.pending) == 2 {
+			pair := strings.Join(c.pending, "")
+			switch {
+			case key == "COPILOT" && strings.Contains(pair, "SHIFT"):
+				c.pending = nil
+			case key == "F24" && strings.Contains(pair, "CTRL"):
+				c.pending = nil
+				key = "F5"
+			}
 		}
 		c.flush()
 	}
-	if !meta && !shift {
+	if !modifier {
+		if key == "F24" {
+			key = "" // No standalone F24 on the physical layout.
+		}
 		c.emit(key)
 		return
 	}
 	c.pending = []string{key}
 	var timer *time.Timer
-	timer = time.AfterFunc(copilotWindow, func() {
+	timer = time.AfterFunc(chordWindow, func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.timer == timer {

@@ -216,7 +216,15 @@ module_param(screen_flip_validation_seconds, uint, 0400);
 MODULE_PARM_DESC(screen_flip_validation_seconds,
 		 "One-shot screen-flip validation window: exactly 5 seconds when enabled");
 
-static bool daily_f13;
+static bool daily_f19;
+
+static unsigned int mcc_screen_flip_key(void)
+{
+	if (daily_f19)
+		return KEY_F19;
+	return screen_flip_as_macro ? KEY_F13 : KEY_ROTATE_DISPLAY;
+}
+
 static bool daily_ec_dispatch = true;
 module_param(daily_ec_dispatch, bool, 0400);
 MODULE_PARM_DESC(daily_ec_dispatch, "Own the MRO57 shared OEM hotkey event channel in daily mode");
@@ -552,7 +560,7 @@ static int mcc_screen_flip_gate_enable(struct mcc_device *mdev)
 		return ret;
 	if (ap_value & SCREEN_FLIP_AP_PRESENT_BIT) {
 		mdev->screen_flip_ap_owned = false;
-		return (daily_f13 || enable_shared_hotkey_dispatch) ? -EBUSY : 0;
+		return (daily_f19 || enable_shared_hotkey_dispatch) ? -EBUSY : 0;
 	}
 
 	/* A transport error may follow a successful hardware write. Retain
@@ -672,7 +680,7 @@ static void mcc_screen_flip_notify(struct wmi_device *wdev,
 	busy = !mutex_trylock(&mdev->lock);
 	if (busy)
 		mutex_lock(&mdev->lock);
-	if (daily_f13 && !mdev->screen_flip_ready) {
+	if (daily_f19 && !mdev->screen_flip_ready) {
 		mutex_unlock(&mdev->lock);
 		return;
 	}
@@ -693,20 +701,20 @@ static void mcc_screen_flip_notify(struct wmi_device *wdev,
 	record.active = mdev->screen_flip_ready && !mdev->suspended &&
 			!mdev->removed && mdev->screen_flip_input;
 	record.action = mcc_hotkey_route(record.kind, record.active,
-				       (daily_f13 || screen_flip_as_macro));
+				       (daily_f19 || screen_flip_as_macro));
 	if (record.kind == MCC_HOTKEY_PERFORMANCE && record.active) {
 		if (enable_shared_hotkey_dispatch && power_supply_is_system_supplied() <= 0) {
 			record.action = MCC_HOTKEY_PERFORMANCE_REJECTED;
 			record.result = -ENOLINK;
 		} else {
 			mcc_hotkey_performance(mdev, &record,
-					       daily_f13 || enable_shared_hotkey_dispatch, busy);
+					       daily_f19 || enable_shared_hotkey_dispatch, busy);
 		}
 	}
 	if (record.action == MCC_HOTKEY_PERFORMANCE_COMMITTED)
 		/* Cooldown includes transaction time, not just notify arrival. */
 		mdev->hotkey_dispatch.last_performance_ns = ktime_get_boottime_ns();
-	if ((daily_f13 || enable_shared_hotkey_dispatch) && record.action == MCC_HOTKEY_F13_KEY) {
+	if ((daily_f19 || enable_shared_hotkey_dispatch) && record.action == MCC_HOTKEY_F13_KEY) {
 		u64 previous = mdev->hotkey_dispatch.last_rotation_ns;
 
 		if (previous && (record.boottime_ns <= previous ||
@@ -725,13 +733,16 @@ static void mcc_screen_flip_notify(struct wmi_device *wdev,
 		if (payload == MCC_MODE_SWITCH_PAYLOAD_CANDIDATE)
 			mdev->screen_flip_candidate_b0_count++;
 	}
-	if (record.action == MCC_HOTKEY_F13_KEY ||
+	if (daily_f19 && record.action == MCC_HOTKEY_F13_KEY)
+		record.action = MCC_HOTKEY_F19_KEY;
+	if (record.action == MCC_HOTKEY_F19_KEY ||
+	    record.action == MCC_HOTKEY_F13_KEY ||
 	    record.action == MCC_HOTKEY_ROTATE_KEY) {
 		input_report_key(mdev->screen_flip_input,
-				 (daily_f13 || screen_flip_as_macro) ? KEY_F13 : KEY_ROTATE_DISPLAY, 1);
+				 mcc_screen_flip_key(), 1);
 		input_sync(mdev->screen_flip_input);
 		input_report_key(mdev->screen_flip_input,
-				 (daily_f13 || screen_flip_as_macro) ? KEY_F13 : KEY_ROTATE_DISPLAY, 0);
+				 mcc_screen_flip_key(), 0);
 		input_sync(mdev->screen_flip_input);
 	}
 	mcc_hotkey_record_event(&mdev->hotkey_trace, record);
@@ -764,7 +775,7 @@ static int mcc_screen_flip_probe(struct wmi_device *wdev, const void *context)
 	struct mcc_device *mdev;
 	int ret;
 
-	if ((!daily_f13 && !enable_screen_flip_hotkey) || !mcc_dmi_matches())
+	if ((!daily_f19 && !enable_screen_flip_hotkey) || !mcc_dmi_matches())
 		return -ENODEV;
 
 	mutex_lock(&mcc_registry_lock);
@@ -784,7 +795,7 @@ static int mcc_screen_flip_probe(struct wmi_device *wdev, const void *context)
 	input->phys = "wmi/ABBC0F72/D2";
 	input->id.bustype = BUS_HOST;
 	input_set_capability(input, EV_KEY,
-			     (daily_f13 || screen_flip_as_macro) ? KEY_F13 : KEY_ROTATE_DISPLAY);
+			     mcc_screen_flip_key());
 	ret = input_register_device(input);
 	if (ret)
 		goto put_device;
@@ -794,18 +805,18 @@ static int mcc_screen_flip_probe(struct wmi_device *wdev, const void *context)
 	    (enable_shared_hotkey_dispatch && (mdev->owner || mdev->daily_blocked))) {
 		ret = -EBUSY;
 	} else {
-		ret = daily_f13 && !daily_ec_dispatch ? 0 : mcc_screen_flip_gate_enable(mdev);
+		ret = daily_f19 && !daily_ec_dispatch ? 0 : mcc_screen_flip_gate_enable(mdev);
 		if (!ret) {
 			mdev->screen_flip_wdev = wdev;
 			mdev->screen_flip_input = input;
-			mdev->screen_flip_ready = !daily_f13 || daily_ec_dispatch;
+			mdev->screen_flip_ready = !daily_f19 || daily_ec_dispatch;
 			mdev->screen_flip_validation_done = false;
 			mdev->screen_flip_event_count = 0;
 			mdev->screen_flip_unexpected_count = 0;
 			mdev->screen_flip_last_payload = 0;
 			mdev->screen_flip_candidate_b0_count = 0;
 			mdev->screen_flip_last_payload_valid = false;
-			mdev->hotkey_dispatch.deadline_ns = daily_f13 ? U64_MAX : ktime_get_boottime_ns() +
+			mdev->hotkey_dispatch.deadline_ns = daily_f19 ? U64_MAX : ktime_get_boottime_ns() +
 				(u64)SCREEN_FLIP_VALIDATION_SECONDS * NSEC_PER_SEC;
 			dev_set_drvdata(&wdev->dev, mdev);
 			if (screen_flip_validation_seconds ==
@@ -821,7 +832,7 @@ static int mcc_screen_flip_probe(struct wmi_device *wdev, const void *context)
 
 	dev_info(&wdev->dev,
 		 "registered %s for D2 payload 0x%02x\n",
-		 (daily_f13 || screen_flip_as_macro) ? "KEY_F13" : "KEY_ROTATE_DISPLAY", SCREEN_FLIP_PAYLOAD);
+		 daily_f19 ? "KEY_F19" : screen_flip_as_macro ? "KEY_F13" : "KEY_ROTATE_DISPLAY", SCREEN_FLIP_PAYLOAD);
 	return 0;
 
 put_device:
@@ -3103,9 +3114,9 @@ static ssize_t screen_flip_hotkey_state_show(struct device *dev,
 	const char *state;
 
 	mutex_lock(&mdev->lock);
-	if (daily_f13 && mdev->screen_flip_ready)
-		state = "daily-f13";
-	else if ((daily_f13 && !daily_ec_dispatch) || (!daily_f13 && !enable_screen_flip_hotkey))
+	if (daily_f19 && mdev->screen_flip_ready)
+		state = "daily-f19";
+	else if ((daily_f19 && !daily_ec_dispatch) || (!daily_f19 && !enable_screen_flip_hotkey))
 		state = "disabled";
 	else if (mdev->screen_flip_ready)
 		state = "active";
@@ -3234,7 +3245,7 @@ static ssize_t shared_hotkey_state_show(struct device *dev,
 
 	mutex_lock(&mdev->lock);
 	length = sysfs_emit(buf, "enabled=%u deadline_ns=%llu gate_restore_error=%d\n",
-		enable_shared_hotkey_dispatch || (daily_f13 && mdev->screen_flip_ready),
+		enable_shared_hotkey_dispatch || (daily_f19 && mdev->screen_flip_ready),
 		mdev->hotkey_dispatch.deadline_ns,
 		mdev->hotkey_dispatch.gate_restore_error);
 	mutex_unlock(&mdev->lock);
@@ -3249,7 +3260,7 @@ static ssize_t ec_dispatch_show(struct device *dev, struct device_attribute *att
 	ssize_t ret;
 
 	mutex_lock(&mdev->lock);
-	if (!daily_f13 || !mdev->screen_flip_wdev || mdev->suspended || mdev->removed)
+	if (!daily_f19 || !mdev->screen_flip_wdev || mdev->suspended || mdev->removed)
 		ret = -ENODEV;
 	else if (mdev->screen_flip_ready != mdev->screen_flip_ap_owned)
 		ret = -EUCLEAN;
@@ -3272,7 +3283,7 @@ static ssize_t ec_dispatch_store(struct device *dev, struct device_attribute *at
 	if (ret)
 		return ret;
 	mutex_lock(&mdev->lock);
-	if (!daily_f13 || !mdev->screen_flip_wdev || mdev->removed)
+	if (!daily_f19 || !mdev->screen_flip_wdev || mdev->removed)
 		ret = -ENODEV;
 	else if (mdev->suspended || mdev->owner || (enable && mdev->daily_blocked))
 		ret = -EBUSY;
@@ -3484,7 +3495,7 @@ static int mcc_resume(struct device *dev)
 
 	mutex_lock(&mdev->lock);
 	mdev->suspended = false;
-	if (mdev->screen_flip_wdev && (!daily_f13 || daily_ec_dispatch) &&
+	if (mdev->screen_flip_wdev && (!daily_f19 || daily_ec_dispatch) &&
 	    !mdev->screen_flip_validation_done) {
 		ret = mcc_screen_flip_gate_enable(mdev);
 		mdev->screen_flip_ready = !ret;
@@ -3549,7 +3560,7 @@ static int __init mcc_init(void)
 	     expected_project_id != MCC_EXPECTED_PROJECT_ID))
 		return -EINVAL;
 
-	daily_f13 = enable_daily_controls && !enable_screen_flip_hotkey &&
+	daily_f19 = enable_daily_controls && !enable_screen_flip_hotkey &&
 		!allow_unsafe_writes && !enable_igpu_eco_test && expected_project_id == -1;
 	ret = platform_driver_register(&mcc_platform_driver);
 	if (ret)

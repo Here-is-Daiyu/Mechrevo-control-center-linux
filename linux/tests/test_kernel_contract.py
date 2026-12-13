@@ -390,9 +390,9 @@ class KernelContractTests(unittest.TestCase):
         self.assertIn("ACPI_TYPE_BUFFER", payload)
         self.assertIn("SCREEN_FLIP_PAYLOAD", payload_filter)
         self.assertIn("mcc_screen_flip_payload_valid", notify)
-        press = notify.index("KEY_ROTATE_DISPLAY, 1")
+        press = notify.index("mcc_screen_flip_key(), 1")
         press_sync = notify.index("input_sync", press)
-        release = notify.index("KEY_ROTATE_DISPLAY, 0", press_sync)
+        release = notify.index("mcc_screen_flip_key(), 0", press_sync)
         release_sync = notify.index("input_sync", release)
         self.assertEqual(
             [press, press_sync, release, release_sync],
@@ -403,9 +403,9 @@ class KernelContractTests(unittest.TestCase):
         self.assertIn("static bool screen_flip_as_macro;", KERNEL_SOURCE)
         self.assertIn("module_param(screen_flip_as_macro, bool, 0400)", KERNEL_SOURCE)
         notify = function_body("mcc_screen_flip_notify")
-        self.assertIn("(daily_f13 || screen_flip_as_macro) ? KEY_F13 : KEY_ROTATE_DISPLAY, 1", notify)
-        self.assertIn("(daily_f13 || screen_flip_as_macro) ? KEY_F13 : KEY_ROTATE_DISPLAY, 0", notify)
-        self.assertIn("(daily_f13 || screen_flip_as_macro) ? KEY_F13 : KEY_ROTATE_DISPLAY", function_body("mcc_screen_flip_probe"))
+        self.assertIn("mcc_screen_flip_key(), 1", notify)
+        self.assertIn("mcc_screen_flip_key(), 0", notify)
+        self.assertIn("mcc_screen_flip_key()", function_body("mcc_screen_flip_probe"))
 
     def test_igpu_eco_backend_separates_write_and_read_selectors(self) -> None:
         call = function_body("mcc_igpu_eco_call")

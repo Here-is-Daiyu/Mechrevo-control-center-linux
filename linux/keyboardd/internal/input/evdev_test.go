@@ -181,6 +181,8 @@ func TestEveryPhysicalKeyHasAnEvdevMapping(t *testing.T) {
 func TestOEMMacroAcceptsOnlyDedicatedMacroPress(t *testing.T) {
 	var encoded bytes.Buffer
 	for _, event := range []inputEvent{
+		{Type: eventKey, Code: 189, Value: 1},
+		{Type: eventKey, Code: 183, Value: 1},
 		{Type: eventKey, Code: 656, Value: 1},
 		{Type: eventKey, Code: 656, Value: 2},
 		{Type: eventKey, Code: 656, Value: 0},
@@ -193,10 +195,16 @@ func TestOEMMacroAcceptsOnlyDedicatedMacroPress(t *testing.T) {
 	}
 	out := make(chan Activity, 8)
 	decodeKind(bytes.NewReader(encoded.Bytes()), out, "oem-macro")
-	if len(out) != 1 || (<-out).PhysicalKey != "ROTATE" {
+	if len(out) != 3 {
 		t.Fatal("unexpected OEM input accepted")
 	}
-	if keyNames[183] != "" || keyNames[656] != "" || keyNames[190] != "" {
+	close(out)
+	for activity := range out {
+		if activity.PhysicalKey != "ROTATE" {
+			t.Fatal(activity)
+		}
+	}
+	if keyNames[189] != "" || keyNames[183] != "" || keyNames[656] != "" || keyNames[190] != "" {
 		t.Fatal("ordinary macro key became a ripple source")
 	}
 	layout, err := keymap.Load("../../assets/keymap_phys.json")
@@ -440,23 +448,28 @@ func TestDroppedDeviceStatusIsRetriedOnNextReconcile(t *testing.T) {
 	}
 }
 
-func TestCopilotRippleAndOrdinaryModifiers(t *testing.T) {
+func TestFirmwareChordsAndOrdinaryModifiers(t *testing.T) {
 	var encoded bytes.Buffer
-	for _, code := range []uint16{125, 42, 193, 42, 125, 30, 54} {
+	for _, code := range []uint16{464, 125, 25, 464, 29, 125, 194, 125, 42, 193, 42, 125, 30, 54} {
 		for _, event := range []inputEvent{{Type: eventKey, Code: code, Value: 1}, {}} {
 			if err := binary.Write(&encoded, binary.LittleEndian, event); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	out := make(chan Activity, 8)
+	for _, value := range []int32{0, 1} {
+		if err := binary.Write(&encoded, binary.LittleEndian, inputEvent{Type: eventKey, Code: 464, Value: value}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := make(chan Activity, 16)
 	decode(&encoded, out)
 	close(out)
 	var keys []string
 	for activity := range out {
 		keys = append(keys, activity.PhysicalKey)
 	}
-	if fmt.Sprint(keys) != "[COPILOT LEFTSHIFT LEFTMETA A RIGHTSHIFT]" {
+	if fmt.Sprint(keys) != "[FN F3 F5 COPILOT LEFTSHIFT LEFTMETA A RIGHTSHIFT FN]" {
 		t.Fatalf("unexpected ripple origins %v", keys)
 	}
 }

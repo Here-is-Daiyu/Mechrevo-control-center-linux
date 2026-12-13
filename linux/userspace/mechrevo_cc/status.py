@@ -594,7 +594,7 @@ def feature_matrix(machine: dict[str, Any], backend: dict[str, Any],
         "read-only-gui-broker-pending" if platform_read else "unavailable"
     )
     screen_flip_state = str(backend.get("screen_flip_hotkey") or "unavailable")
-    if screen_flip_state == "daily-f13":
+    if screen_flip_state in ("daily-f13", "daily-f19"):
         screen_flip_capability = "available"
     elif screen_flip_state == "active":
         screen_flip_capability = (

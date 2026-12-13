@@ -19,6 +19,7 @@ enum mcc_hotkey_action {
 	MCC_HOTKEY_INACTIVE,
 	MCC_HOTKEY_ROTATE_KEY,
 	MCC_HOTKEY_F13_KEY,
+	MCC_HOTKEY_F19_KEY,
 	MCC_HOTKEY_PERFORMANCE_BLOCKED,
 	MCC_HOTKEY_PERFORMANCE_COMMITTED,
 	MCC_HOTKEY_PERFORMANCE_REPEAT,
@@ -104,6 +105,7 @@ static const char *mcc_hotkey_action_name(enum mcc_hotkey_action action)
 	switch (action) {
 	case MCC_HOTKEY_INACTIVE: return "inactive";
 	case MCC_HOTKEY_ROTATE_KEY: return "rotate-key";
+	case MCC_HOTKEY_F19_KEY: return "f19-key";
 	case MCC_HOTKEY_F13_KEY: return "f13-key";
 	case MCC_HOTKEY_PERFORMANCE_BLOCKED: return "performance-blocked";
 	case MCC_HOTKEY_PERFORMANCE_COMMITTED: return "performance-committed";

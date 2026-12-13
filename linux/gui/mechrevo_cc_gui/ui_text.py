@@ -441,8 +441,8 @@ def capability_detail_zh(view: Any) -> str:
         note = "内核控制模块未加载；标准 Linux 状态仍可查看"
     elif view.feature_key.startswith("keyboard_light_") and view.status == "available":
         note = "每次操作均由键盘 daemon 完成 HID 0x88 回读确认"
-    elif view.feature_key == "input_screen_rotation_hotkey" and view.value == "F13":
-        note = "按下实体键发送 F13；桌面动作由用户自行绑定"
+    elif view.feature_key == "input_screen_rotation_hotkey" and view.value in ("F13", "F19"):
+        note = f"按下实体键发送 {view.value}；桌面动作由用户自行绑定"
     elif view.feature_key == "input_screen_rotation_hotkey" and view.active is True:
         note = "处理器已启用；新版宏键模式发送 KEY_F13，性能键由共享分发器处理"
     elif view.feature_key == "input_screen_rotation_hotkey":
@@ -493,8 +493,8 @@ def capability_subtitle_zh(view: Any) -> str:
             return "已检测到 uinput；键盘映射未接入"
         return "uinput 状态未知；键盘映射未接入"
     if view.feature_key == "input_screen_rotation_hotkey":
-        if view.value == "F13":
-            return "按下发送 F13"
+        if view.value in ("F13", "F19"):
+            return f"按下发送 {view.value}"
         if view.active is True:
             return "短时验证处理器已启用"
         if view.active is False:

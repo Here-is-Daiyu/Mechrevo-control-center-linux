@@ -8,6 +8,7 @@ from test_kernel_contract import function_body
 class SharedHotkeyPolicyTests(unittest.TestCase):
     def test_production_notify_expiry_busy_unknown_and_gate_faults(self):
         signatures = {
+            "mcc_screen_flip_key": "static unsigned int mcc_screen_flip_key(void)",
             "mcc_screen_flip_gate_restore": "static int mcc_screen_flip_gate_restore(struct mcc_device *mdev)",
             "mcc_screen_flip_gate_enable": "static int mcc_screen_flip_gate_enable(struct mcc_device *mdev)",
             "mcc_screen_flip_payload_decode": "static bool mcc_screen_flip_payload_decode(const union acpi_object *data, u64 *payload)",

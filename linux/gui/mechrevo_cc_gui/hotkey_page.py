@@ -48,7 +48,7 @@ class NativeHotkeysGroup(Adw.PreferencesGroup):
         except OSError:
             raw = ""
         self.dispatch_active = {"1": True, "0": False}.get(raw)
-        self.dispatch.set_subtitle({"1": "控制中心分发：旋转键发送 F13，性能键切换档位",
+        self.dispatch.set_subtitle({"1": "控制中心分发：旋转键发送宏键，性能键切换档位",
                                     "0": "固件处理快捷键消息"}.get(raw, "需要支持此开关的日用内核模块"))
         self.dispatch_button.set_label("关闭接管" if raw == "1" else "启用接管")
         self.dispatch_button.set_sensitive(self.dispatch_active is not None and not self.dispatch_pending)
