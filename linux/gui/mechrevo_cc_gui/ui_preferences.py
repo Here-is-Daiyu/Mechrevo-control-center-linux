@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 
 DEFAULTS = {"state_notifications": True, "desktop_notifications": False}
-MODE_STYLES = {"diamond": "中心菱形扩散", "circle": "中心圆环扩散", "legacy": "旋转键双环扩散"}
+MODE_STYLES = {"diamond": "中心双菱形扩散", "circle": "中心圆环扩散", "legacy": "旋转键双环扩散"}
 OPTIONAL_DEFAULTS = {"mode_effects": False, "mode_style": "diamond"}
 
 

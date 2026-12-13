@@ -28,6 +28,7 @@ class DbusReadonlyAdapter:
         proxy: Any | None = None,
         timeout_msec: int = 1500,
     ) -> None:
+        self.on_mode_change = None
         self._fallback = fallback
         self._bus_type = (
             bus_type if bus_type is not None else self._configured_bus_type()
@@ -51,7 +52,12 @@ class DbusReadonlyAdapter:
                 INTERFACE_NAME,
                 None,
             )
+            self._proxy.connect("g-signal", self._on_signal)
         return self._proxy
+
+    def _on_signal(self, _proxy, _sender, name, _parameters):
+        if name == "PhysicalModeChanged" and self.on_mode_change is not None:
+            self.on_mode_change()
 
     def _call(self, method: str, operation: str = "", arguments: Mapping[str, Any] | None = None) -> Mapping[str, Any]:
         parameters = None

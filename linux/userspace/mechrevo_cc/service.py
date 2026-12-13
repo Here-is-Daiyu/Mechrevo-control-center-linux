@@ -26,6 +26,7 @@ INTERFACE_NAME = "org.mechrevo.ControlCenter1"
 INTROSPECTION_XML = f"""
 <node>
   <interface name="{INTERFACE_NAME}">
+    <signal name="PhysicalModeChanged"/>
     <method name="Status">
       <arg name="response_json" type="s" direction="out"/>
     </method>
@@ -64,12 +65,24 @@ class ReadonlyDbusService:
             refresh_interval_seconds=refresh_interval_seconds,
             stale_after_seconds=stale_after_seconds,
         )
+        if profile_sync is not None:
+            profile_sync.on_transition = self.status_cache.request_refresh
+            self.status_cache.on_requested_refresh = self._notify_mode_change
         self._node = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION_XML)
         self._lifecycle_lock = threading.Lock()
         self._connection: Gio.DBusConnection | None = None
         self._registration_id: int | None = None
         self._profile_sync_started = False
         self._status_cache_started = False
+
+    def _notify_mode_change(self):
+        connection = self._connection
+        if connection is not None:
+            try:
+                connection.emit_signal(None, OBJECT_PATH, INTERFACE_NAME, "PhysicalModeChanged", None)
+            except GLib.Error:
+                # Clients still poll Status if the bus disconnects during publication.
+                pass
 
     def _collect_status(self):
         # This snapshot is for display. Lease admission performs its own live scan.

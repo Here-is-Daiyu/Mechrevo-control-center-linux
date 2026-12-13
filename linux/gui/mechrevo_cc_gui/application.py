@@ -1530,9 +1530,9 @@ class MechrevoApplication(Adw.Application):
         if provider is None:
             direct_status = ReadonlyStatusAdapter(collect_default_status)
             self._keyboard_control = KeyboardLightClient()
-            provider = CompositeStatusAdapter(
-                DbusReadonlyAdapter(direct_status), self._keyboard_control
-            )
+            adapter = DbusReadonlyAdapter(direct_status)
+            adapter.on_mode_change = self._refresh_mode
+            provider = CompositeStatusAdapter(adapter, self._keyboard_control)
         self._model = PollingModel(provider)
         self._window: MainWindow | None = None
         self._poll_source: int | None = None
@@ -1563,6 +1563,9 @@ class MechrevoApplication(Adw.Application):
         if self._window is not None:
             self._window.close_background_work()
         self._model.close()
+
+    def _refresh_mode(self):
+        self._model.refresh_async(GLib.idle_add, queue_if_busy=True)
 
     def _refresh(self) -> bool:
         self._model.refresh_async(GLib.idle_add)

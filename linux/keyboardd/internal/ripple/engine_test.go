@@ -161,7 +161,12 @@ func TestDiamondPulseStartsAtCenterAndReachesEqualManhattanDistancesTogether(t *
 	}
 	engine.ModePulse([3]byte{255, 40, 65}, "diamond")
 	start, _ := engine.render(engine.pulseStart)
-	mid, _ := engine.render(engine.pulseStart.Add(600 * time.Millisecond))
+	mid, _ := engine.render(engine.pulseStart.Add(490 * time.Millisecond))
+	valley, _ := engine.render(engine.pulseStart.Add(130 * time.Millisecond))
+	echo, _ := engine.render(engine.pulseStart.Add(260 * time.Millisecond))
+	if echo[0][1][0] <= valley[0][1][0] || echo[0][1][0] >= start[0][1][0] {
+		t.Fatalf("expected a distinct second center pulse: %v -> %v -> %v", start[0], valley[0], echo[0])
+	}
 	if start[0][1][0] <= start[0][0][0] || mid[0][2] != mid[0][3] || mid[0][2][0] <= mid[0][1][0] {
 		t.Fatalf("unexpected diamond progression: %v -> %v", start[0], mid[0])
 	}

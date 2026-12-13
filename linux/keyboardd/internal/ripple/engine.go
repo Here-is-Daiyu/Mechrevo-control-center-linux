@@ -439,12 +439,20 @@ func (e *Engine) render(now time.Time) (usb.Frame, bool) {
 		var channels [3]float64
 		if pulseActive {
 			distance := e.pulseDistance(key)
-			radius := pulseAge * e.pulseReach / 1.2
-			ring := math.Exp(-math.Pow((distance-radius)/(e.pitch*0.8), 2))
+			speed, width := e.pulseReach/1.2, e.pitch*0.8
 			echo := 0.0
-			if e.pulseStyle == "legacy" {
-				echo = 0.45 * math.Exp(-math.Pow((distance-radius+e.pitch*2)/(e.pitch*0.7), 2))
+			switch e.pulseStyle {
+			case "diamond":
+				// Keep the two fronts distinct even on compact layouts.
+				speed = e.pulseReach / 0.98
+				width = math.Min(e.pitch*0.72, math.Max(1, speed*0.11))
+				if pulseAge >= 0.26 {
+					echo = 0.85 * math.Exp(-math.Pow((distance-(pulseAge-0.26)*speed)/(width*0.76), 2))
+				}
+			case "legacy":
+				echo = 0.45 * math.Exp(-math.Pow((distance-pulseAge*speed+e.pitch*2)/(e.pitch*0.7), 2))
 			}
+			ring := math.Exp(-math.Pow((distance-pulseAge*speed)/width, 2))
 			fade := math.Min(1, (1.5-pulseAge)/0.3)
 			for channel := range channels {
 				channels[channel] = math.Min(255, (float64(e.pulseColor[channel])*(ring+echo)+90*math.Pow(ring, 4))*fade)

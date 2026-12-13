@@ -143,6 +143,7 @@ class ProfileSyncWorker:
         if interval_seconds <= 0:
             raise ValueError("profile sync interval must be positive")
         self.enabled = enabled
+        self.on_transition: Callable[[], None] | None = None
         self._interval = interval_seconds
         self._acpi_path = acpi_path
         self._lock_paths = lock_paths
@@ -212,6 +213,8 @@ class ProfileSyncWorker:
     def _update(self, **values: Any) -> None:
         with self._lock:
             self._state.update(values)
+        if "transitions" in values and self.on_transition is not None:
+            self.on_transition()
 
     def status(self) -> dict[str, Any]:
         with self._lock:

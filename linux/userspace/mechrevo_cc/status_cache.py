@@ -44,6 +44,8 @@ class StatusCache:
         self._lock = threading.Lock()
         self._lifecycle_lock = threading.Lock()
         self._stop = threading.Event()
+        self._wake = threading.Event()
+        self.on_requested_refresh: Callable[[], None] | None = None
         self._thread: threading.Thread | None = None
         self._run_generation = 0
         self._active_run_generation: int | None = None
@@ -84,17 +86,28 @@ class StatusCache:
     def stop(self, join_timeout: float = 0.25) -> None:
         with self._lifecycle_lock:
             self._stop.set()
+            self._wake.set()
             with self._lock:
                 thread = self._thread
                 self._active_run_generation = None
             if thread is not None and thread is not threading.current_thread():
                 thread.join(timeout=join_timeout)
 
+    def request_refresh(self) -> None:
+        self._wake.set()
+
     def _run(self, generation: int) -> None:
         try:
-            while not self._stop.is_set():
-                self._refresh(generation)
-                self._stop.wait(self._refresh_interval)
+            while True:
+                requested = self._wake.is_set()
+                if requested:
+                    self._wake.clear()
+                if self._stop.is_set():
+                    return
+                published = self._refresh(generation)
+                if published and requested and self.on_requested_refresh is not None:
+                    self.on_requested_refresh()
+                self._wake.wait(self._refresh_interval)
         finally:
             with self._lock:
                 if self._active_run_generation == generation:
