@@ -56,7 +56,7 @@ class CurveOptimizerGroup(Adw.PreferencesGroup):
         self.message = "尚未读取"
         self.startup_message = ""
         self.syncing_switch = False
-        target = Adw.ExpanderRow(title="LaoYing 逐核方案", subtitle="16 个物理核 · CO 步数 · 原方案在旧固件取得，新版稳定性待验证")
+        target = Adw.ExpanderRow(title="LaoYing 逐核方案", subtitle="16 个物理核 · CO 步数 · 2026-12-16 自动调压确认值")
         target.add_row(Adw.ActionRow(title="目标值", subtitle=core_values(PROFILE), use_markup=False))
         self.add(target)
         self.row = Adw.ActionRow(title="最近一次硬件回读", use_markup=False)

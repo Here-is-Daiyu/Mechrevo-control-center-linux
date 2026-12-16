@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Apply or restore the 2026-11-29 Windows-verified CO profile on this board."""
+"""Apply or restore the 2026-12-16 Windows-verified CO profile on this board."""
 
 import argparse
 import fcntl
@@ -16,8 +16,10 @@ HELPERS = Path("/usr/lib/mechrevo-control-center/co")
 HELPER = Path("/usr/libexec/mechrevo-control-center-co")
 READER = HELPERS / "read-co"
 WRITER = HELPERS / "ryzenadj"
-PROFILE = [-23, -20, -22, -21, -15, -14, -27, -28,
+PROFILE = [-35, -32, -34, -33, -27, -26, -39, -40,
            -23, -24, -24, -23, -19, -23, -28, -28]
+PREVIOUS_PROFILE = [-23, -20, -22, -21, -15, -14, -27, -28,
+                    -23, -24, -24, -23, -19, -23, -28, -28]
 ZERO = [0] * len(PROFILE)
 RECEIPT = "/run/mechrevo-canglong-co-trial"
 STARTUP_CONFIG = Path("/etc/mechrevo-control-center/co-startup")
@@ -84,22 +86,35 @@ def set_core(core, offset):
     run_tool(WRITER, f"--set-coper={packed}")
 
 
+def record_attempt(fd, offsets):
+    # Older helpers only extended the file, leaving one zero byte per slot.
+    # Store the attempted negative CO magnitudes so recovery survives upgrades.
+    receipt = bytes(-offset for offset in offsets)
+    if os.pwrite(fd, receipt, 0) != len(receipt):
+        raise OSError("incomplete CO trial receipt")
+
+
 def restore(fd, current):
-    # File length records how many slots might have been written this boot.
-    # After a reboot, explicit restore can also recognise the *whole* profile.
-    count = os.fstat(fd).st_size
-    if current == PROFILE and count == 0:
-        count = len(PROFILE)
-        os.ftruncate(fd, count)
-    if not 0 <= count <= len(PROFILE):
+    receipt = os.pread(fd, len(PROFILE) + 1, 0)
+    if len(receipt) > len(PROFILE):
         raise RuntimeError("invalid CO trial receipt")
+    if not receipt and current in (PROFILE, PREVIOUS_PROFILE):
+        # Without a receipt, only a complete known profile can be restored.
+        record_attempt(fd, current)
+        expected = current
+    elif receipt == bytes(len(receipt)):
+        expected = PREVIOUS_PROFILE[:len(receipt)]
+    else:
+        expected = [-value for value in receipt]
+        if expected not in (PROFILE[:len(receipt)], PREVIOUS_PROFILE[:len(receipt)]):
+            raise RuntimeError("invalid CO trial receipt")
     try:
-        for core in reversed(range(count)):
-            if current[core] == PROFILE[core]:
+        for core in reversed(range(len(expected))):
+            if current[core] == expected[core]:
                 set_core(core, 0)
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"Restore request failed: {exc}; checking hardware", file=sys.stderr)
-    after = read_co() if any(current) and count else current
+    after = read_co() if any(current) and expected else current
     if after != ZERO:
         raise RuntimeError(f"RESTORE_INCOMPLETE: {after}; inspect remaining CO values")
     os.ftruncate(fd, 0)
@@ -129,7 +144,7 @@ def trial(action, fd, cancelled):
             if cancelled():
                 raise InterruptedError("apply interrupted")
             # Mark the slot *before* the request, even if the writer loses its reply.
-            os.ftruncate(fd, core + 1)
+            record_attempt(fd, PROFILE[:core + 1])
             set_core(core, offset)
         after = read_co()
         if after != PROFILE:

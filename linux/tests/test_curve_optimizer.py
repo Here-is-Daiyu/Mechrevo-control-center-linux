@@ -40,6 +40,18 @@ class CoTrialTests(unittest.TestCase):
             self.run_trial("apply")
         self.assertEqual(self.hardware, co.ZERO)
 
+    def test_restore_previous_profile_after_upgrade(self):
+        self.hardware[:] = co.PREVIOUS_PROFILE
+        self.run_trial("restore")
+        self.assertEqual(self.hardware, co.ZERO)
+
+    def test_legacy_receipt_preserves_a_core_changed_to_the_new_target(self):
+        self.receipt.truncate(2)
+        self.hardware[:2] = [co.PREVIOUS_PROFILE[0], co.PROFILE[1]]
+        with self.assertRaisesRegex(RuntimeError, "RESTORE_INCOMPLETE"):
+            self.run_trial("restore")
+        self.assertEqual(self.hardware, [0, co.PROFILE[1]] + [0] * 14)
+
     def test_profile_roundtrip_across_both_ccds(self):
         self.run_trial("apply")
         self.assertEqual(self.hardware, co.PROFILE)
@@ -54,7 +66,7 @@ class CoTrialTests(unittest.TestCase):
 
     def test_partial_recovery_preserves_foreign_core(self):
         self.hardware[:3] = [*co.PROFILE[:2], -4]
-        self.receipt.truncate(2)
+        co.record_attempt(self.receipt.fileno(), co.PROFILE[:2])
         with self.assertRaisesRegex(RuntimeError, "all-zero baseline"):
             self.run_trial("apply")
         with self.assertRaisesRegex(RuntimeError, "RESTORE_INCOMPLETE"):
