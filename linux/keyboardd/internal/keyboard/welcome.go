@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"time"
 
 	"github.com/mechrevo/control-center/keyboardd/usb"
 )
@@ -40,12 +41,29 @@ func (p WelcomeParams) encode() (usb.WelcomeEffect, error) {
 }
 
 func (c *Controller) SetWelcomeEffect(params WelcomeParams) (Status, error) {
+	return c.welcomeEffect(params, false)
+}
+
+// PreviewWelcomeEffect only selects a temporary daily firmware effect. The
+// owner has no palette readback, so even a volatile slot write would
+// make exact restoration impossible.
+func (c *Controller) PreviewWelcomeEffect(params WelcomeParams) (Status, error) {
+	if len(params.Colors) != 0 {
+		return Status{}, fmt.Errorf("welcome preview uses existing colors only")
+	}
+	return c.welcomeEffect(params, true)
+}
+
+func (c *Controller) welcomeEffect(params WelcomeParams, preview bool) (Status, error) {
 	w, err := params.encode()
 	if err != nil {
 		return Status{}, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if preview && (c.idleSleeping || w.Brightness == 0) {
+		return Status{}, fmt.Errorf("welcome preview requires an awake keyboard and nonzero brightness")
+	}
 	hw, err := c.hardwareLocked()
 	if err != nil {
 		return Status{}, err
@@ -57,7 +75,7 @@ func (c *Controller) SetWelcomeEffect(params WelcomeParams) (Status, error) {
 		return Status{}, err
 	}
 	defer c.armIdleTimerLocked()
-	snapshot, hw, err := c.captureRuntimeSnapshotLocked("welcome programming")
+	snapshot, hw, err := c.captureRuntimeSnapshotLocked("welcome effect")
 	if err != nil {
 		return Status{}, err
 	}
@@ -74,10 +92,29 @@ func (c *Controller) SetWelcomeEffect(params WelcomeParams) (Status, error) {
 		}
 	case "custom":
 		if expected[2] > 50 && !snapshot.rippleHighConfirmed {
-			return Status{}, fmt.Errorf("reapply ripple brightness before saving welcome effect")
+			return Status{}, fmt.Errorf("reapply ripple brightness before using welcome effects")
 		}
 	default:
 		return Status{}, fmt.Errorf("select a daily keyboard effect before programming welcome")
+	}
+	if preview {
+		if expected[2] == 0 {
+			return Status{}, fmt.Errorf("turn on the keyboard before previewing welcome")
+		}
+		c.stopRendererLocked()
+		marker := usb.Effect{w.Effect, w.Speed, w.Brightness, 1, w.Direction, 0}
+		if err := hw.SetEffect(2, w.Effect, w.Speed, w.Brightness, 1, w.Direction, false); err != nil {
+			return Status{}, c.rollbackCommandLocked(snapshot, err)
+		}
+		status, err := c.verifiedCommandStatusLocked(marker, "firmware")
+		if err != nil {
+			return Status{}, c.rollbackCommandLocked(snapshot, err)
+		}
+		c.modeEffectSnapshot, c.modeEffectMarker = snapshot, marker
+		c.modeEffect = ModeEffectStatus{Active: true, Mode: "welcome-preview"}
+		c.scheduleEffectRestoreLocked(3 * time.Second)
+		status.ModeEffect = c.modeEffect
+		return status, nil
 	}
 	log.Printf("welcome target %+v, daily %s HID % x", w, snapshot.mode, expected)
 	c.stopRendererLocked()

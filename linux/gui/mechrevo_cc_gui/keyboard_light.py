@@ -7,4 +7,5 @@ from mechrevo_cc.keyboard_light import (  # noqa: F401
     KeyboardLightError,
     default_socket_path,
     keyboard_light_rows,
+    keyboard_ready,
 )

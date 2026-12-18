@@ -42,6 +42,9 @@ func (b *blockingController) SetCustomRipple(_ keyboard.CustomRippleParams) (key
 func (b *blockingController) SetWelcomeEffect(keyboard.WelcomeParams) (keyboard.Status, error) {
 	return keyboard.Status{}, nil
 }
+func (b *blockingController) PreviewWelcomeEffect(keyboard.WelcomeParams) (keyboard.Status, error) {
+	return keyboard.Status{}, nil
+}
 func (b *blockingController) SetIdleTimer(_ int) (keyboard.Status, error) {
 	return keyboard.Status{}, nil
 }
@@ -61,6 +64,9 @@ func (f *fakeController) SetCustomRipple(_ keyboard.CustomRippleParams) (keyboar
 }
 func (f *fakeController) SetWelcomeEffect(keyboard.WelcomeParams) (keyboard.Status, error) {
 	return keyboard.Status{}, nil
+}
+func (f *fakeController) PreviewWelcomeEffect(keyboard.WelcomeParams) (keyboard.Status, error) {
+	return f.status, f.err
 }
 func (f *fakeController) SetIdleTimer(_ int) (keyboard.Status, error) {
 	f.writes++

@@ -84,7 +84,10 @@ class SupplyAuthorization:
 
 def keyboard_main():
     from .keyboard_light import KeyboardLightClient, KeyboardLightError
+    from .mode_effect import watch_mode_effects
+
     client = KeyboardLightClient()
+
     def apply(state):
         if not client.get_status().get("writable"):
             return False
@@ -94,7 +97,15 @@ def keyboard_main():
             logging.warning("Power source brightness: %s", error)
             return error.outcome_unknown
         return True
-    watch("brightness", apply, threading.Event())
+
+    stop = threading.Event()
+    brightness = threading.Thread(target=watch, args=("brightness", apply, stop), daemon=True)
+    brightness.start()
+    try:
+        watch_mode_effects(client)
+    finally:
+        stop.set()
+        brightness.join()
 
 
 if __name__ == "__main__":

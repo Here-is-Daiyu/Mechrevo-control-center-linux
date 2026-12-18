@@ -1,5 +1,5 @@
 [Unit]
-Description=Apply AC and battery brightness through the Mechrevo keyboard owner
+Description=Mechrevo keyboard brightness policy and performance key effects
 PartOf=mechrevo-control-center-keyboard.service graphical-session.target
 After=mechrevo-control-center-keyboard.service
 

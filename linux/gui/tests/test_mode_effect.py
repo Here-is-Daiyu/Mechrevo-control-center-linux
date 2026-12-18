@@ -4,8 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from mechrevo_cc_gui.mode_effect import ModeEffectObserver
-from mechrevo_cc_gui.ui_preferences import UiPreferences
+from mechrevo_cc.mode_effect import ModeEffectObserver
+from mechrevo_cc.ui_preferences import UiPreferences
 
 
 class ModeEffectTests(unittest.TestCase):

@@ -189,6 +189,7 @@ def _normalize(
         "connected": connected,
         "writable": writable,
         "welcome_supported": data.get("welcome_supported") is True,
+        "welcome_preview_supported": data.get("welcome_preview_supported") is True,
         "endpoint": endpoint,
         "reason": str(data.get("last_error") or ""),
         "recovery": {
@@ -267,6 +268,19 @@ def _normalize(
     return normalized
 
 
+def keyboard_ready(status: Mapping[str, Any]) -> bool:
+    idle = status.get("idle_timer")
+    return bool(
+        status.get("available") and status.get("connected")
+        and status.get("writable") and status.get("hid_effect_readback")
+        and status.get("state_authority") in (
+            "hid-get-effect-0x88", "software-ripple+hid-user-mode-0x88",
+            "hid-get-effect-0x88-off-marker",
+        )
+        and not (isinstance(idle, Mapping) and idle.get("sleeping"))
+    )
+
+
 class KeyboardLightClient:
     """Versioned status and validated control client; it never opens HID."""
 
@@ -295,7 +309,7 @@ class KeyboardLightClient:
             separators=(",", ":"),
         ).encode("utf-8") + b"\n"
         try:
-            timeout = max(self.timeout, 5.0) if method == "SetWelcomeEffect" else self.timeout
+            timeout = max(self.timeout, 5.0) if method in ("SetWelcomeEffect", "PreviewWelcomeEffect") else self.timeout
             raw = self._transport(self.endpoint, encoded, timeout)
         except KeyboardLightError:
             raise
@@ -401,6 +415,18 @@ class KeyboardLightClient:
             self.endpoint,
             require_command_confirmation=True,
         )
+
+    def preview_welcome_effect(
+        self, *, name: str, speed: int, brightness: int, direction: str
+    ) -> Mapping[str, Any]:
+        status = _normalize(self._call("PreviewWelcomeEffect", {
+            "name": name, "speed": speed, "brightness": brightness, "direction": direction,
+        }), self.endpoint, require_command_confirmation=True)
+        effect = status["mode_effect"]
+        if (effect.get("active") is not True or effect.get("mode") != "welcome-preview"
+                or status["mode"] != "firmware" or status["save"] is not False):
+            raise KeyboardLightError("unconfirmed-command", "未确认欢迎灯效试播", outcome_unknown=True)
+        return status
 
     def set_welcome_effect(
         self, *, name: str, speed: int, brightness: int, direction: str, colors: list[str]

@@ -30,6 +30,15 @@ OEM_MAGIC_DISPLAY_MODE_OFFSET = 98
 OEM_MAGIC_EFIVAR_HEADER_SIZE = 4
 EXPECTED_PROJECT_ID = 0x1A
 
+WELCOME_EFFECTS = {
+    0x01: "single", 0x02: "breathing", 0x03: "wave", 0x04: "reactive",
+    0x05: "rainbow", 0x06: "ripple", 0x09: "marquee", 0x0A: "raindrop",
+    0x0E: "aurora", 0x11: "spark", 0x15: "gaming",
+}
+WELCOME_DIRECTIONS = ("none", "right", "left", "up", "down")
+WELCOME_SPEEDS = (10, 7, 5, 3, 1)
+WELCOME_BRIGHTNESS = (0, 8, 22, 36, 50)
+
 MUX_MODE_VALUES = {"hybrid": 0, "dgpu": 1}
 MUX_MODE_NAMES = {value: name for name, value in MUX_MODE_VALUES.items()}
 MUX_ACKNOWLEDGEMENT = "I_ACCEPT_MUX_EFI_WRITE"
@@ -130,16 +139,47 @@ def read_oem_magic(path: Path = OEM_MAGIC_PATH) -> dict[str, Any]:
     return decode_oem_magic(path.read_bytes())
 
 
+def _keyboard_welcome(payload: bytes) -> dict[str, Any]:
+    """Decode the OEM mirror only. It has no palette or USB flash readback."""
+    if payload[6] != EXPECTED_PROJECT_ID or payload[7] != 0x18:
+        return {"state": "unsupported"}
+    timer, effect = payload[15:23], payload[23:31]
+    result: dict[str, Any] = {
+        "state": "unknown", "rgb_keyboard_1a": timer.hex(), "rgb_keyboard_08": effect.hex(),
+    }
+    empty = b"\xff" * 8
+    if timer == empty and effect == empty:
+        return dict(result, state="empty")
+    # Power changes may retain a previous effect in timer[1]. The button
+    # updates RGBKeyboard08 independently. Never infer an effect from 1A.
+    if (timer[0] != 0x1A or timer[2:4] not in (b"\x00\x00", b"\x01\x04")
+            or timer[4:] != bytes(4)):
+        return result
+    result.update(enabled=bool(timer[2]), timeout=timer[3])
+    if effect == empty:
+        return dict(result, state="empty")
+    if effect[:2] != b"\x08\x03" or effect[5] != 8:
+        return result
+    name = WELCOME_EFFECTS.get(effect[2])
+    if (not name or effect[3] not in WELCOME_SPEEDS or effect[4] not in WELCOME_BRIGHTNESS
+            or effect[6] >= len(WELCOME_DIRECTIONS) or effect[7] not in WELCOME_BRIGHTNESS):
+        return result
+    return dict(result, state="recorded", name=name, speed=effect[3], brightness=effect[4],
+                direction=WELCOME_DIRECTIONS[effect[6]], battery_brightness=effect[7])
+
+
 def oem_magic_status(path: Path = OEM_MAGIC_PATH) -> dict[str, Any]:
     try:
-        decoded = read_oem_magic(path)
+        raw = path.read_bytes()
+        decoded = decode_oem_magic(raw)
     except (OSError, FirmwareStateError) as error:
         return {
             "available": False,
             "path": str(path),
             "error": str(error),
         }
-    return {"available": True, "path": str(path), **decoded}
+    return {"available": True, "path": str(path), **decoded,
+            "keyboard_welcome": _keyboard_welcome(raw[OEM_MAGIC_EFIVAR_HEADER_SIZE:])}
 
 
 def _read_inode_flags(path: Path) -> int:

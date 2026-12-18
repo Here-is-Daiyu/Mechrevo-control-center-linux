@@ -3,10 +3,11 @@
 from pathlib import Path
 
 BACKEND = Path("/sys/class/misc/mechrevo-canglong16x/device")
-KINDS = {"rotation", "performance", "unknown", "malformed"}
+KINDS = {"rotation", "performance", "rfkill", "fn-light", "unknown", "malformed"}
 ACTIONS = {"record-only", "inactive", "rotate-key", "f20-key", "macro1-key", "f13-key", "f19-key", "performance-blocked",
            "performance-committed", "performance-repeat", "performance-busy",
-           "performance-rejected", "performance-failed", "rotation-repeat"}
+           "performance-rejected", "performance-failed", "rotation-repeat",
+           "rfkill-key", "rfkill-repeat", "fn-scan"}
 
 
 def parse_trace(text: str) -> dict:

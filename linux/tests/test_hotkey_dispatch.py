@@ -14,6 +14,8 @@ class SharedHotkeyPolicyTests(unittest.TestCase):
             "mcc_screen_flip_payload_decode": "static bool mcc_screen_flip_payload_decode(const union acpi_object *data, u64 *payload)",
             "mcc_screen_flip_payload_valid": "static bool mcc_screen_flip_payload_valid(const union acpi_object *data)",
             "mcc_screen_flip_validation_work": "static void mcc_screen_flip_validation_work(struct work_struct *work)",
+            "mcc_light_hint": "static bool mcc_light_hint(struct mcc_device *mdev, u8 expected, u8 scan)",
+            "mcc_panel_notify": "static int mcc_panel_notify(struct notifier_block *nb, unsigned long action, void *data)",
             "mcc_screen_flip_notify": "static void mcc_screen_flip_notify(struct wmi_device *wdev, union acpi_object *data)",
         }
         with tempfile.TemporaryDirectory() as directory:

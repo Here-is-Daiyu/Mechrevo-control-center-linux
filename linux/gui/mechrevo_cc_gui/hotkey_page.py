@@ -1,4 +1,4 @@
-"""Independent Fn+F3/F5 adapters; global handling stays in GNOME."""
+"""GNOME shortcuts and the driver's native radio hotkey."""
 from pathlib import Path
 
 from .power_settings import apply_setting
@@ -21,6 +21,8 @@ class NativeHotkeysGroup(Adw.PreferencesGroup):
             row.add_suffix(button)
             self.rows[action], self.buttons[action] = row, button
             self.add(row)
+        self.radio = Adw.ActionRow(title="Fn+F4 · 飞行模式", icon_name="airplane-mode-symbolic")
+        self.add(self.radio)
         self.dispatch = Adw.ActionRow(title="接管 EC 快捷键消息")
         self.dispatch_button = Gtk.Button(valign=Gtk.Align.CENTER)
         self.dispatch_button.connect("clicked", self.toggle_dispatch)
@@ -43,10 +45,20 @@ class NativeHotkeysGroup(Adw.PreferencesGroup):
             self.buttons[action].set_label("已适配" if ready else "适配")
             self.buttons[action].set_sensitive(bool(state["available"] and state["writable"]
                                                    and not ready and not state["conflicts"]))
+        root = Path("/sys/class/misc/mechrevo-canglong16x/device")
         try:
-            raw = Path("/sys/class/misc/mechrevo-canglong16x/device/ec_dispatch").read_text().strip()
+            raw = (root / "ec_dispatch").read_text().strip()
         except OSError:
             raw = ""
+        try:
+            radio = "rfkill=1" in (root / "shared_hotkey_state").read_text().split()
+        except OSError:
+            radio = False
+        self.radio.set_subtitle(
+            "已启用标准无线键，由桌面切换飞行模式" if raw == "1" and radio else
+            "接管 EC 快捷键消息后可用" if raw == "0" else
+            "当前内核未报告支持，请检查日用控制模块"
+        )
         self.dispatch_active = {"1": True, "0": False}.get(raw)
         self.dispatch.set_subtitle({"1": "控制中心分发：旋转键发送宏键，性能键切换档位",
                                     "0": "固件处理快捷键消息"}.get(raw, "需要支持此开关的日用内核模块"))

@@ -473,3 +473,107 @@ func TestFirmwareChordsAndOrdinaryModifiers(t *testing.T) {
 		t.Fatalf("unexpected ripple origins %v", keys)
 	}
 }
+
+func TestTranslatedScansArePairedWithEdgesOnOneDevice(t *testing.T) {
+	var encoded bytes.Buffer
+	add := func(event inputEvent) {
+		t.Helper()
+		if err := binary.Write(&encoded, binary.LittleEndian, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := func(scan int32, code uint16, value int32, us int64) {
+		add(inputEvent{Type: eventMisc, Code: scanCode, Value: scan})
+		add(inputEvent{Type: eventKey, Code: code, Value: value, Microseconds: us})
+		add(inputEvent{})
+	}
+	key(0x1e, 48, 1, 0) // physical A, remapped to KEY_B
+	key(0x1e, 48, 2, 1)
+	key(0x1e, 48, 0, 2)
+	key(0x9c, 28, 1, 3) // keypad Enter
+	key(0xf8, 464, 1, 10)
+	key(0xdb, 125, 1, 100)
+	key(0x19, 25, 1, 3100)
+	key(0xdb, 125, 1, 4100)
+	key(0x19, 25, 1, 50000) // queued together, actually too far apart
+	key(0xdb, 125, 1, 51000)
+	key(0xdb, 125, 0, 52000)
+	key(0x19, 25, 1, 53000)
+	key(0xdb, 125, 1, 54000)
+	add(inputEvent{Type: eventSync, Code: syncDropped})
+	add(inputEvent{Type: eventKey, Code: 25, Value: 1})
+	add(inputEvent{})
+	add(inputEvent{Type: eventMisc, Code: scanCode, Value: 0xdb})
+	add(inputEvent{}) // an orphan scan cannot remap the next frame
+	add(inputEvent{Type: eventKey, Code: 48, Value: 1})
+	key(0xa0, 113, 1, 60000)
+	key(0xae, 114, 1, 70000)
+	key(0xb0, 115, 1, 80000)
+	key(0xdb, 125, 1, 90000)
+	key(0x2a, 42, 1, 92000)
+	key(0x6e, 193, 1, 94000)
+	key(0xdb, 125, 1, 100000)
+	key(0x1d, 29, 1, 102000)
+	key(0x76, 194, 1, 105000)
+	key(0x1d, 29, 1, 110000) // No second Meta press when already held.
+	key(0x76, 194, 1, 112000)
+	key(0x2a, 42, 1, 120000)
+	key(0x6e, 193, 1, 122000)
+	out := make(chan Activity, 32)
+	decode(&encoded, out)
+	close(out)
+	var keys []string
+	for activity := range out {
+		keys = append(keys, activity.PhysicalKey)
+	}
+	if fmt.Sprint(keys) != "[A  KPENTER FN F3 LEFTMETA P LEFTMETA P B F8 F9 F10 COPILOT F5 F5 COPILOT]" {
+		t.Fatalf("unexpected ripple origins %q", keys)
+	}
+}
+
+func TestSuperPNeedsFnOrMultimediaPriority(t *testing.T) {
+	for _, multimedia := range []bool{false, true} {
+		var keys []string
+		chord := keyboardChord{
+			emit:            func(key string) { keys = append(keys, key) },
+			multimediaFirst: func() bool { return multimedia },
+		}
+		chord.press("LEFTMETA", false, 0)
+		chord.press("P", false, 3000)
+		want := "[LEFTMETA P]"
+		if multimedia {
+			want = "[F3]"
+		}
+		if fmt.Sprint(keys) != want {
+			t.Fatalf("multimedia=%v: %v", multimedia, keys)
+		}
+	}
+}
+
+func TestDedicatedRadioAndScanOnlyLightHints(t *testing.T) {
+	var encoded bytes.Buffer
+	for _, event := range []inputEvent{
+		{Type: eventKey, Code: 247, Value: 1},
+		{Type: eventKey, Code: 247, Value: 0},
+		{Type: eventMisc, Code: scanCode, Value: 0xa5},
+		{Type: eventMisc, Code: scanCode, Value: 0xb1},
+		{Type: eventMisc, Code: scanCode, Value: 0xb2},
+		{Type: eventMisc, Code: scanCode, Value: 0x87},
+		{Type: eventMisc, Code: scanCode, Value: 0x86},
+		{Type: eventMisc, Code: scanCode, Value: 0xc7},
+	} {
+		if err := binary.Write(&encoded, binary.LittleEndian, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := make(chan Activity, 8)
+	decodeKind(&encoded, out, "oem-macro")
+	close(out)
+	var keys []string
+	for activity := range out {
+		keys = append(keys, activity.PhysicalKey)
+	}
+	if fmt.Sprint(keys) != "[F4 F2 F6 F7 F11 F12]" {
+		t.Fatalf("unexpected D2 origins %v", keys)
+	}
+}

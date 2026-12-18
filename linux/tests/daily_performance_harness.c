@@ -200,7 +200,7 @@ int main(void) {
     assert(event.action==MCC_HOTKEY_PERFORMANCE_FAILED && event.result==-EUCLEAN && device.daily_blocked);
     /* Keep the shared header's journal helpers covered in this translation unit. */
     struct mcc_hotkey_trace trace={0};
-    event.kind=mcc_hotkey_classify(true,0xb0);
+    event.kind=mcc_hotkey_classify(true, 0xb0, false);
     mcc_hotkey_record_event(&trace,event);
     assert(trace.total==1 && !strcmp(mcc_hotkey_kind_name(event.kind),"performance"));
     assert(mcc_hotkey_route(event.kind,true,true)==MCC_HOTKEY_PERFORMANCE_BLOCKED);

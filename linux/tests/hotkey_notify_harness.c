@@ -21,6 +21,16 @@ typedef uint64_t u64;
 #define ACPI_TYPE_BUFFER 3
 #define KEY_F13 183
 #define KEY_F19 189
+#define KEY_RFKILL 247
+#define EV_MSC 4
+#define MSC_SCAN 4
+#define EC_PRE_FN_KEY 0x98f
+#define ACPI_VIDEO_CLASS "video"
+#define ACPI_VIDEO_NOTIFY_DEC_BRIGHTNESS 0x87
+#define ACPI_VIDEO_NOTIFY_INC_BRIGHTNESS 0x86
+#define NOTIFY_DONE 0
+struct notifier_block { int unused; };
+struct acpi_bus_event { const char *device_class, *bus_id; u32 type; };
 #define KEY_ROTATE_DISPLAY 153
 #define min_t(type,a,b) ((type)(a)<(type)(b) ? (type)(a) : (type)(b))
 union acpi_object {
@@ -56,14 +66,17 @@ static int power_supply_is_system_supplied(void) { return ac_online; }
 static int writes, fail_write, fail_restore, keys, values[4], perf_calls;
 static int perf_result;
 static enum mcc_hotkey_action perf_action;
-static u8 ap, project;
+static u8 ap, project, pre_fn;
+static int scans, last_scan, keycodes[4];
 static void *dev_get_drvdata(struct device *dev) { return dev->data; }
 static void mutex_lock(int *lock) { assert(!*lock); *lock=1; }
 static bool mutex_trylock(int *lock) { if (contended) return false; mutex_lock(lock); return true; }
 static void mutex_unlock(int *lock) { assert(*lock); *lock=0; }
 static u64 ktime_get_boottime_ns(void) { return now; }
 static int mcc_ec_read(struct mcc_device *m, int off, u8 *value) {
-    assert(m->lock); *value=off==EC_PROJECT_ID ? project : ap; return 0;
+    assert(m->lock);
+    *value=off==EC_PRE_FN_KEY ? pre_fn : off==EC_PROJECT_ID ? project : ap;
+    return 0;
 }
 static int mcc_ec_update_bits_verified(struct mcc_device *m, int off, u8 mask, u8 value) {
     assert(m->lock && off==EC_AP_OEM_BYTE && mask==1); ++writes;
@@ -72,7 +85,13 @@ static int mcc_ec_update_bits_verified(struct mcc_device *m, int off, u8 mask, u
     return writes==fail_write ? -EIO : 0;
 }
 static void input_report_key(void *input, int key, int value) {
-    assert(input && key==(daily_f19 ? KEY_F19 : KEY_F13) && keys<4); values[keys++]=value;
+    assert(input && keys<4);
+    keycodes[keys]=key;
+    values[keys++]=value;
+}
+static void input_event(void *input, int type, int code, int value) {
+    assert(input && type==EV_MSC && code==MSC_SCAN);
+    scans++; last_scan=value;
 }
 static void input_sync(void *input) { assert(input); }
 static void mcc_hotkey_performance(struct mcc_device *m, struct mcc_hotkey_record *r,
@@ -104,7 +123,8 @@ static void reset(void) {
 int main(void) {
     union acpi_object data={.integer={ACPI_TYPE_INTEGER,0xd0}};
     reset(); mcc_screen_flip_notify(&wmi,&data);
-    assert(keys==2 && values[0]==1 && values[1]==0 && !writes);
+    assert(keys==2 && keycodes[0]==KEY_F13 && keycodes[1]==KEY_F13 &&
+           values[0]==1 && values[1]==0 && !writes);
     assert(device.hotkey_trace.events[0].action==MCC_HOTKEY_F13_KEY);
     now+=1; mcc_screen_flip_notify(&wmi,&data);
     assert(keys==2 && device.hotkey_trace.events[1].action==MCC_HOTKEY_ROTATION_REPEAT);
@@ -163,16 +183,43 @@ int main(void) {
     assert(ap==0xa4 && !device.hotkey_dispatch.gate_restore_error);
     assert(!strcmp(mcc_hotkey_action_name(device.hotkey_trace.events[0].action),"record-only"));
     assert(!strcmp(mcc_hotkey_kind_name(device.hotkey_trace.events[0].kind),"unknown"));
+    reset(); data.integer.value=0xa4; mcc_screen_flip_notify(&wmi,&data);
+    assert(!keys && !device.screen_flip_ready && device.hotkey_trace.unknown==1);
     reset(); daily_f19=true; enable_shared_hotkey_dispatch=screen_flip_as_macro=false;
     ac_online=0; now=device.hotkey_dispatch.deadline_ns+1;
     data.integer.value=0xc7; mcc_screen_flip_notify(&wmi,&data);
     data.integer.value=0xd0; mcc_screen_flip_notify(&wmi,&data);
     data.integer.value=0xb0; mcc_screen_flip_notify(&wmi,&data);
     assert(keys==2 && values[0]==1 && values[1]==0 && perf_calls==1);
+    assert(keycodes[0]==KEY_F19 && keycodes[1]==KEY_F19);
+    data.integer.value=0xa4; mcc_screen_flip_notify(&wmi,&data);
+    now+=10000000; mcc_screen_flip_notify(&wmi,&data);
+    assert(keys==4 && keycodes[2]==KEY_RFKILL && keycodes[3]==KEY_RFKILL &&
+           values[2]==1 && values[3]==0);
+    assert(device.hotkey_trace.events[4].action==MCC_HOTKEY_RFKILL_REPEAT);
+    data.integer.value=0x1a4; mcc_screen_flip_notify(&wmi,&data);
+    data.integer.value=0xa5; pre_fn=0; mcc_screen_flip_notify(&wmi,&data);
+    assert(!scans);
+    pre_fn=0xae; mcc_screen_flip_notify(&wmi,&data);
+    assert(scans==1 && last_scan==0xa5);
+    data.integer.value=0xb1; pre_fn=0xb2; mcc_screen_flip_notify(&wmi,&data);
+    assert(scans==2 && last_scan==0xb1 && keys==4);
+    struct acpi_bus_event panel = {"video", "LCD", 0x87};
+    assert(mcc_panel_notify(NULL, 0, &panel)==NOTIFY_DONE && scans==2);
+    pre_fn=0xb7; mcc_panel_notify(NULL, 0, &panel);
+    assert(scans==3 && last_scan==0x87);
+    panel.type=0x86; panel.bus_id="HDMI"; pre_fn=0xb8;
+    mcc_panel_notify(NULL, 0, &panel);
+    assert(scans==3);
+    panel.bus_id="EDP1"; mcc_panel_notify(NULL, 0, &panel);
+    assert(scans==4 && last_scan==0x86 && keys==4);
     assert(!writes && device.screen_flip_ready);
     device.screen_flip_ready=false;
+    mcc_panel_notify(NULL, 0, &panel);
+    assert(scans==4);
+    data.integer.value=0xa4; mcc_screen_flip_notify(&wmi,&data);
     data.integer.value=0xd0; mcc_screen_flip_notify(&wmi,&data);
     data.integer.value=0xb0; mcc_screen_flip_notify(&wmi,&data);
-    assert(keys==2 && perf_calls==1 && device.hotkey_trace.total==3);
+    assert(keys==4 && perf_calls==1 && device.hotkey_trace.total==9);
     return 0;
 }

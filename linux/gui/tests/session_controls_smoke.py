@@ -106,7 +106,7 @@ def smoke():
         from gi.repository import Adw
         from mechrevo_cc_gui.application import InputPage
         from mechrevo_cc_gui.model import PollingModel
-        from mechrevo_cc_gui.ui_preferences import UiPreferences
+        from mechrevo_cc.ui_preferences import UiPreferences
         Adw.init()
         context = GLib.MainContext.default()
         def pump(predicate):

@@ -94,7 +94,7 @@ def main() -> int:
             gui_package / "preview_client.py", gui_package / "preview_page.py",
             gui_package / "input_sync.py", gui_package / "touchpad.py",
             gui_package / "session_controls.py", gui_package / "session_page.py",
-            gui_package / "ui_preferences.py",
+            package / "ui_preferences.py", package / "mode_effect.py",
             gui_package / "application.py", gui_package / "model.py",
             gui_package / "ui_text.py",
         )

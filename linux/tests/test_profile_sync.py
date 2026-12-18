@@ -87,22 +87,24 @@ class ProfileSyncTests(unittest.TestCase):
                               for i, record in enumerate(actions, 1)))
 
             old = "0xac unknown record-only 1 255 255 0"
-            rotation = "0xd0 rotation f20-key 1 255 255 0"
+            rotation = "0xd0 rotation f19-key 1 255 255 0"
+            radio = "0xa4 rfkill rfkill-key 1 255 255 0"
+            light = "0xb2 fn-light fn-scan 1 255 255 0"
             commit = "0xb0 performance performance-committed 1 1 0 0"
             write_events([old, commit])
             with patch.object(evidence, "native_mode", side_effect=(
                     {"raw_ec": 0x20, "mode": 1}, {"raw_ec": 0x20, "mode": 1},
                     {"raw_ec": 0xa0, "mode": 0}, {"raw_ec": 0xa0, "mode": 0})):
                 self.assertFalse(worker.poll_once())  # The old receipt is baseline only.
-                write_events([old, commit, rotation, commit])
+                write_events([old, commit, rotation, radio, light, commit])
                 self.assertFalse(worker.poll_once())  # Fresh B0 cannot authorize a disagreeing kernel mode.
                 recent = worker.status()["mode_detection"]["latest"]["hotkey"]["events"]
-                self.assertEqual([event["kind"] for event in recent], ["rotation", "performance"])
-                write_events([old, commit, rotation, commit, commit])
+                self.assertEqual([event["kind"] for event in recent], ["rotation", "rfkill", "fn-light", "performance"])
+                write_events([old, commit, rotation, radio, light, commit, commit])
                 self.assertTrue(worker.poll_once())
                 state = worker.status()
                 self.assertEqual(state["transition_history"][-1]["trigger"], "shared-hotkey-commit-confirmed")
-                self.assertEqual(state["mode_detection"]["latest"]["receipt"]["sequence"], 5)
+                self.assertEqual(state["mode_detection"]["latest"]["receipt"]["sequence"], 7)
                 self.assertFalse(worker.poll_once())  # Same record cannot replay; the WMBC path still disagrees.
             self.assertEqual([args[2] for args in runner.calls if args[1] == "set"], ["power-saver"])
 

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/mechrevo/control-center/keyboardd/internal/ripple"
+	"github.com/mechrevo/control-center/keyboardd/usb"
 )
 
 type ModeEffectStatus struct {
@@ -65,11 +66,17 @@ func (c *Controller) PlayModeEffectStyle(mode, style string) (Status, error) {
 			return Status{}, c.rollbackCommandLocked(snapshot, err)
 		}
 		c.renderer, c.modeEffectSnapshot = engine, snapshot
+		c.modeEffectMarker = usb.Effect{0x33, 0, snapshot.activeEffect()[2], 0, 0, 0}
 	}
 	c.modeEffect = ModeEffectStatus{Active: true, Mode: mode}
 	c.renderer.ModePulse(color, style)
+	c.scheduleEffectRestoreLocked(1600 * time.Millisecond)
+	return c.statusLocked(), nil
+}
+
+func (c *Controller) scheduleEffectRestoreLocked(duration time.Duration) {
 	generation := c.modeEffectGeneration
-	c.modeEffectTimer = time.AfterFunc(1600*time.Millisecond, func() {
+	c.modeEffectTimer = time.AfterFunc(duration, func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if !c.closed && generation == c.modeEffectGeneration {
@@ -78,7 +85,6 @@ func (c *Controller) PlayModeEffectStyle(mode, style string) (Status, error) {
 			}
 		}
 	})
-	return c.statusLocked(), nil
 }
 
 func (c *Controller) finishModeEffectLocked() error {
@@ -95,26 +101,20 @@ func (c *Controller) finishModeEffectLocked() error {
 		}
 		return nil
 	}
-	// Restore only while the device still carries this animation's user marker.
-	// An external choice wins; do not overwrite it with a saved firmware effect.
+	// Both the software pulse and a temporary firmware preview yield to
+	// external changes, including the hardware brightness keys.
 	hardware, err := c.hardwareLocked()
 	if err != nil {
 		c.markRecoveryLocked("mode-effect-restore")
 		return err
 	}
 	actual, err := hardware.GetEffect()
-	expected := snapshot.activeEffect()
-	expected[0] = 0x33
-	expected[1] = 0
-	expected[3] = 0
-	expected[4] = 0
-	expected[5] = 0
 	if err != nil {
 		c.markRecoveryLocked("hid-read-error")
 		c.disconnectLocked()
 		return err
 	}
-	if actual != expected {
+	if actual != c.modeEffectMarker {
 		c.stopRendererLocked()
 		c.modeEffectSnapshot = nil
 		c.modeEffect.LastError = ""

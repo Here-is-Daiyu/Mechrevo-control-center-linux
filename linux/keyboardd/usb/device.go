@@ -33,11 +33,12 @@ type Device struct {
 	closed  bool
 	welcome bool
 
-	reportDelay time.Duration
-	lastFrame   Frame
-	frameValid  bool
-	fwVersion   string
-	fwValid     bool
+	reportDelay    time.Duration
+	lastFrame      Frame
+	frameValid     bool
+	fwVersion      string
+	fwValid        bool
+	effectObserved bool
 }
 
 func New() (*Device, error) {

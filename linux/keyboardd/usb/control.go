@@ -1,6 +1,9 @@
 package usb
 
-import "fmt"
+import (
+	"fmt"
+	"log"
+)
 
 const (
 	setReport = 0x09
@@ -121,6 +124,13 @@ func (d *Device) GetEffect() (Effect, error) {
 	}
 	if err := d.ctrlReadLocked(buffer[:]); err != nil {
 		return effect, err
+	}
+	// Restore already takes a snapshot. Keep the control byte of the first
+	// reply for comparison after a cold start without an extra USB command.
+	// Reopening a device can also produce this log. It is not flash readback.
+	if d.welcome && !d.effectObserved {
+		d.effectObserved = true
+		log.Printf("first HID GetEffect after open (runtime) % x", buffer)
 	}
 	copy(effect[:], buffer[2:])
 	return effect, nil

@@ -21,6 +21,7 @@ const maxRequestBytes = 64 * 1024
 
 type Controller interface {
 	SetWelcomeEffect(keyboard.WelcomeParams) (keyboard.Status, error)
+	PreviewWelcomeEffect(keyboard.WelcomeParams) (keyboard.Status, error)
 	Status() keyboard.Status
 	SetFirmwareEffect(keyboard.FirmwareParams) (keyboard.Status, error)
 	SetBrightness(int) (keyboard.Status, error)
@@ -113,10 +114,14 @@ func (s *Server) Dispatch(request Request) Response {
 		if err = decodeStrict(request.Params, &params); err == nil {
 			status = s.controller.Status()
 		}
-	case "SetWelcomeEffect":
+	case "PreviewWelcomeEffect", "SetWelcomeEffect":
 		var params keyboard.WelcomeParams
 		if err = decodeStrict(request.Params, &params); err == nil {
-			status, err = s.controller.SetWelcomeEffect(params)
+			if request.Method == "PreviewWelcomeEffect" {
+				status, err = s.controller.PreviewWelcomeEffect(params)
+			} else {
+				status, err = s.controller.SetWelcomeEffect(params)
+			}
 		}
 	case "SetFirmwareEffect":
 		var params keyboard.FirmwareParams

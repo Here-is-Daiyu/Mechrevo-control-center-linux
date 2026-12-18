@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from mechrevo_cc_gui.session_controls import SessionRadios, NM, BLUEZ, NM_PATH, WIFI_PERMISSION
-from mechrevo_cc_gui.ui_preferences import UiPreferences
+from mechrevo_cc.ui_preferences import UiPreferences
 
 
 class RadiosFixture(SessionRadios):
@@ -99,7 +99,7 @@ class SessionControlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "ui.json"
             preferences = UiPreferences(path)
-            with mock.patch("mechrevo_cc_gui.ui_preferences.os.replace", side_effect=OSError("full")):
+            with mock.patch("mechrevo_cc.ui_preferences.os.replace", side_effect=OSError("full")):
                 with self.assertRaises(OSError): preferences.set("state_notifications", False)
             self.assertTrue(preferences.values["state_notifications"])
             self.assertEqual(list(Path(directory).iterdir()), [])

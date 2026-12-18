@@ -95,24 +95,25 @@ type EffectStatus struct {
 }
 
 type Status struct {
-	WelcomeSupported  bool                `json:"welcome_supported"`
-	WelcomeSent       bool                `json:"welcome_sent,omitempty"`
-	SchemaVersion     int                 `json:"schema_version"`
-	Owner             string              `json:"owner"`
-	Available         bool                `json:"available"`
-	Connected         bool                `json:"connected"`
-	Writable          bool                `json:"writable"`
-	StateAuthority    string              `json:"state_authority"`
-	HIDEffectReadback bool                `json:"hid_effect_readback"`
-	FWVersion         string              `json:"fw_version"`
-	Mode              string              `json:"mode"`
-	Effect            *EffectStatus       `json:"effect"`
-	CustomRipple      *CustomRippleParams `json:"custom_ripple,omitempty"`
-	IdleTimer         IdleTimerStatus     `json:"idle_timer"`
-	Recovery          RecoveryStatus      `json:"recovery"`
-	ModeEffect        ModeEffectStatus    `json:"mode_effect"`
-	LastError         string              `json:"last_error,omitempty"`
-	ObservedUTC       string              `json:"observed_utc"`
+	WelcomeSupported        bool                `json:"welcome_supported"`
+	WelcomePreviewSupported bool                `json:"welcome_preview_supported"`
+	WelcomeSent             bool                `json:"welcome_sent,omitempty"`
+	SchemaVersion           int                 `json:"schema_version"`
+	Owner                   string              `json:"owner"`
+	Available               bool                `json:"available"`
+	Connected               bool                `json:"connected"`
+	Writable                bool                `json:"writable"`
+	StateAuthority          string              `json:"state_authority"`
+	HIDEffectReadback       bool                `json:"hid_effect_readback"`
+	FWVersion               string              `json:"fw_version"`
+	Mode                    string              `json:"mode"`
+	Effect                  *EffectStatus       `json:"effect"`
+	CustomRipple            *CustomRippleParams `json:"custom_ripple,omitempty"`
+	IdleTimer               IdleTimerStatus     `json:"idle_timer"`
+	Recovery                RecoveryStatus      `json:"recovery"`
+	ModeEffect              ModeEffectStatus    `json:"mode_effect"`
+	LastError               string              `json:"last_error,omitempty"`
+	ObservedUTC             string              `json:"observed_utc"`
 }
 
 type storedConfig struct {
@@ -154,6 +155,7 @@ type Controller struct {
 	recoveryLastProbe    time.Time
 	modeEffect           ModeEffectStatus
 	modeEffectSnapshot   *runtimeSnapshot
+	modeEffectMarker     usb.Effect
 	modeEffectTimer      *time.Timer
 	modeEffectGeneration uint64
 }
@@ -291,7 +293,13 @@ func (c *Controller) statusLocked() (result Status) {
 		status.IdleTimer = c.idleStatusLocked()
 		return status
 	}
-	defer func() { result.WelcomeSupported = result.Writable && hardware.SupportsWelcome() }()
+	defer func() {
+		result.WelcomeSupported = result.Writable && hardware.SupportsWelcome()
+		result.WelcomePreviewSupported = result.WelcomeSupported && !c.idleSleeping &&
+			(result.Mode == "firmware" || result.Mode == "custom") &&
+			result.Effect != nil && result.Effect.Brightness > 0 &&
+			(result.Effect.Brightness <= 50 || (result.Mode == "custom" && c.activeConfig.rippleHighConfirmed))
+	}()
 	effect, err := hardware.GetEffect()
 	if err != nil {
 		c.lastError = fmt.Sprintf("HID 0x88 GetEffect failed: %v", err)

@@ -13,15 +13,15 @@ int main(void)
 	struct mcc_hotkey_record record = {0};
 	u32 index, slot;
 
-	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xd0), true, true) == MCC_HOTKEY_F13_KEY);
-	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xd0), true, false) == MCC_HOTKEY_ROTATE_KEY);
-	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xb0), true, true) == MCC_HOTKEY_PERFORMANCE_BLOCKED);
-	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xd0), false, true) == MCC_HOTKEY_INACTIVE);
-	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xb0), false, true) == MCC_HOTKEY_INACTIVE);
+	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xd0, false), true, true) == MCC_HOTKEY_F13_KEY);
+	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xd0, false), true, false) == MCC_HOTKEY_ROTATE_KEY);
+	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xb0, false), true, true) == MCC_HOTKEY_PERFORMANCE_BLOCKED);
+	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xd0, false), false, true) == MCC_HOTKEY_INACTIVE);
+	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0xb0, false), false, true) == MCC_HOTKEY_INACTIVE);
 	/* A long buffer whose prefix looks like D0 must never emit a key. */
-	assert(mcc_hotkey_route(mcc_hotkey_classify(false, 0xd0), true, true) == MCC_HOTKEY_RECORD_ONLY);
-	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0x100000000d0ULL), true, true) == MCC_HOTKEY_RECORD_ONLY);
-	assert(!strcmp(mcc_hotkey_kind_name(mcc_hotkey_classify(true, 0xb0)), "performance"));
+	assert(mcc_hotkey_route(mcc_hotkey_classify(false, 0xd0, false), true, true) == MCC_HOTKEY_RECORD_ONLY);
+	assert(mcc_hotkey_route(mcc_hotkey_classify(true, 0x100000000d0ULL, false), true, true) == MCC_HOTKEY_RECORD_ONLY);
+	assert(!strcmp(mcc_hotkey_kind_name(mcc_hotkey_classify(true, 0xb0, false)), "performance"));
 	assert(!strcmp(mcc_hotkey_action_name(MCC_HOTKEY_PERFORMANCE_BLOCKED), "performance-blocked"));
 	for (index = 0; index < 100; index++) {
 		record.raw_prefix = index;

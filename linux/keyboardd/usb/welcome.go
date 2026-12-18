@@ -26,7 +26,9 @@ func (d *Device) SupportsWelcome() bool {
 	return d.welcome && !d.closed
 }
 
-// Sequence from L-Mechrevo WriteFirmwareWelcome, revision 2f019b93.
+// Direct HID trial from L-Mechrevo WriteFirmwareWelcome, revision 2f019b93.
+// Separate from the OEM RGBKeyboard08 variable (index 8, DC light at
+// byte 7). Neither transfer completion nor a daily 0x88 proves persistence.
 // gousb transfers the eight payload bytes without the Windows report ID.
 func (w WelcomeEffect) send(write func([]byte) error) error {
 	if len(w.Colors) > 7 {

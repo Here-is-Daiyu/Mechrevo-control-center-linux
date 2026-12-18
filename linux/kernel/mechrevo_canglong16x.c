@@ -6,6 +6,7 @@
 
 #include <linux/acpi.h>
 #include <acpi/battery.h>
+#include <acpi/video.h>
 #include <linux/bitops.h>
 #include <linux/capability.h>
 #include <linux/dmi.h>
@@ -59,6 +60,7 @@
 #define EC_GPU_DB_MAX		0x746
 #define EC_FAN_MODE		0x751
 #define EC_FN_KEY_CONTROL	0x74e
+#define EC_PRE_FN_KEY		0x98f
 #define EC_FAN1_PWM		0x75b
 #define EC_FAN2_PWM		0x75c
 #define EC_CPU_SPL		0x783
@@ -296,6 +298,7 @@ struct mcc_device {
 	struct mcc_session *owner;
 	struct wmi_device *screen_flip_wdev;
 	struct input_dev *screen_flip_input;
+	struct notifier_block panel_notifier;
 	ktime_t webcam_next_trigger;
 	bool daily_blocked;
 	bool battery_eco_owned;
@@ -651,6 +654,45 @@ static void mcc_screen_flip_validation_work(struct work_struct *work)
 			 ret);
 }
 
+/* X[098f] is a last-key latch, not an event stream. Only use it to
+ * corroborate a specific notification. Never export the raw key value.
+ */
+static bool mcc_light_hint(struct mcc_device *mdev, u8 expected, u8 scan)
+{
+	u8 key;
+
+	if (mcc_ec_read(mdev, EC_PRE_FN_KEY, &key) || key != expected)
+		return false;
+	input_event(mdev->screen_flip_input, EV_MSC, MSC_SCAN, scan);
+	input_sync(mdev->screen_flip_input);
+	return true;
+}
+
+/* _Q14/_Q15 target the internal panel selected by the MUX. The ACPI
+ * video driver still owns brightness. Do not claim or repeat its key.
+ */
+static int mcc_panel_notify(struct notifier_block *nb, unsigned long action, void *data)
+{
+	struct mcc_device *mdev = container_of(nb, struct mcc_device, panel_notifier);
+	const struct acpi_bus_event *event = data;
+
+	if (action || !event || strcmp(event->device_class, ACPI_VIDEO_CLASS) ||
+	    (strcmp(event->bus_id, "LCD") && strcmp(event->bus_id, "LCD_") &&
+	     strcmp(event->bus_id, "EDP1")) ||
+	    (event->type != ACPI_VIDEO_NOTIFY_DEC_BRIGHTNESS &&
+	     event->type != ACPI_VIDEO_NOTIFY_INC_BRIGHTNESS))
+		return NOTIFY_DONE;
+
+	if (!mutex_trylock(&mdev->lock))
+		return NOTIFY_DONE;
+	if (mdev->screen_flip_ready && mdev->screen_flip_input &&
+	    !mdev->removed && !mdev->suspended)
+		mcc_light_hint(mdev, event->type == ACPI_VIDEO_NOTIFY_DEC_BRIGHTNESS ?
+			       0xb7 : 0xb8, event->type);
+	mutex_unlock(&mdev->lock);
+	return NOTIFY_DONE;
+}
+
 static void mcc_screen_flip_notify(struct wmi_device *wdev,
 				   union acpi_object *data)
 {
@@ -665,7 +707,7 @@ static void mcc_screen_flip_notify(struct wmi_device *wdev,
 		.buffer_length = data && data->type == ACPI_TYPE_BUFFER ?
 			data->buffer.length : 0,
 		.decoded = decoded,
-		.kind = mcc_hotkey_classify(decoded, payload),
+		.kind = mcc_hotkey_classify(decoded, payload, daily_f19),
 		.before_mode = MCC_HOTKEY_NO_MODE,
 		.target_mode = MCC_HOTKEY_NO_MODE,
 	};
@@ -714,14 +756,18 @@ static void mcc_screen_flip_notify(struct wmi_device *wdev,
 	if (record.action == MCC_HOTKEY_PERFORMANCE_COMMITTED)
 		/* Cooldown includes transaction time, not just notify arrival. */
 		mdev->hotkey_dispatch.last_performance_ns = ktime_get_boottime_ns();
-	if ((daily_f19 || enable_shared_hotkey_dispatch) && record.action == MCC_HOTKEY_F13_KEY) {
-		u64 previous = mdev->hotkey_dispatch.last_rotation_ns;
+	if ((daily_f19 || enable_shared_hotkey_dispatch) && record.action == MCC_HOTKEY_F13_KEY &&
+	    mcc_hotkey_repeat(&mdev->hotkey_dispatch.last_rotation_ns, record.boottime_ns))
+		record.action = MCC_HOTKEY_ROTATION_REPEAT;
+	if (record.action == MCC_HOTKEY_RFKILL_KEY &&
+	    mcc_hotkey_repeat(&mdev->hotkey_dispatch.last_rfkill_ns, record.boottime_ns))
+		record.action = MCC_HOTKEY_RFKILL_REPEAT;
+	if (record.active && !busy && record.kind == MCC_HOTKEY_FN_LIGHT) {
+		/* A5 can also follow a software Win-lock change. */
+		u8 expected = payload == 0xa5 ? 0xae : payload == 0xb1 ? 0xb2 : 0xb3;
 
-		if (previous && (record.boottime_ns <= previous ||
-		    record.boottime_ns - previous < MCC_HOTKEY_REPEAT_NS))
-			record.action = MCC_HOTKEY_ROTATION_REPEAT;
-		else
-			mdev->hotkey_dispatch.last_rotation_ns = record.boottime_ns;
+		if (mcc_light_hint(mdev, expected, payload))
+			record.action = MCC_HOTKEY_FN_SCAN;
 	}
 	if (!valid)
 		mdev->screen_flip_unexpected_count++;
@@ -735,7 +781,12 @@ static void mcc_screen_flip_notify(struct wmi_device *wdev,
 	}
 	if (daily_f19 && record.action == MCC_HOTKEY_F13_KEY)
 		record.action = MCC_HOTKEY_F19_KEY;
-	if (record.action == MCC_HOTKEY_F19_KEY ||
+	if (record.action == MCC_HOTKEY_RFKILL_KEY) {
+		input_report_key(mdev->screen_flip_input, KEY_RFKILL, 1);
+		input_sync(mdev->screen_flip_input);
+		input_report_key(mdev->screen_flip_input, KEY_RFKILL, 0);
+		input_sync(mdev->screen_flip_input);
+	} else if (record.action == MCC_HOTKEY_F19_KEY ||
 	    record.action == MCC_HOTKEY_F13_KEY ||
 	    record.action == MCC_HOTKEY_ROTATE_KEY) {
 		input_report_key(mdev->screen_flip_input,
@@ -762,7 +813,7 @@ static void mcc_screen_flip_notify(struct wmi_device *wdev,
 	}
 	mutex_unlock(&mdev->lock);
 
-	if (!valid)
+	if (record.kind == MCC_HOTKEY_UNKNOWN || record.kind == MCC_HOTKEY_MALFORMED)
 		dev_warn_ratelimited(&wdev->dev,
 				     "shared hotkey %s raw-prefix=0x%llx action=%s\n",
 				     mcc_hotkey_kind_name(record.kind), record.raw_prefix,
@@ -796,6 +847,10 @@ static int mcc_screen_flip_probe(struct wmi_device *wdev, const void *context)
 	input->id.bustype = BUS_HOST;
 	input_set_capability(input, EV_KEY,
 			     mcc_screen_flip_key());
+	if (daily_f19) {
+		input_set_capability(input, EV_KEY, KEY_RFKILL);
+		input_set_capability(input, EV_MSC, MSC_SCAN);
+	}
 	ret = input_register_device(input);
 	if (ret)
 		goto put_device;
@@ -830,6 +885,14 @@ static int mcc_screen_flip_probe(struct wmi_device *wdev, const void *context)
 	if (ret)
 		goto put_device;
 
+	if (daily_f19) {
+		mdev->panel_notifier.notifier_call = mcc_panel_notify;
+		ret = register_acpi_notifier(&mdev->panel_notifier);
+		if (ret) {
+			mdev->panel_notifier.notifier_call = NULL;
+			dev_warn(&wdev->dev, "panel key lighting unavailable: %d\n", ret);
+		}
+	}
 	dev_info(&wdev->dev,
 		 "registered %s for D2 payload 0x%02x\n",
 		 daily_f19 ? "KEY_F19" : screen_flip_as_macro ? "KEY_F13" : "KEY_ROTATE_DISPLAY", SCREEN_FLIP_PAYLOAD);
@@ -848,6 +911,10 @@ static void mcc_screen_flip_remove(struct wmi_device *wdev)
 	if (!mdev)
 		return;
 
+	if (mdev->panel_notifier.notifier_call) {
+		unregister_acpi_notifier(&mdev->panel_notifier);
+		mdev->panel_notifier.notifier_call = NULL;
+	}
 	mutex_lock(&mdev->lock);
 	mdev->screen_flip_ready = false;
 	mdev->screen_flip_validation_done = true;
@@ -3244,14 +3311,35 @@ static ssize_t shared_hotkey_state_show(struct device *dev,
 	int length;
 
 	mutex_lock(&mdev->lock);
-	length = sysfs_emit(buf, "enabled=%u deadline_ns=%llu gate_restore_error=%d\n",
+	length = sysfs_emit(buf, "enabled=%u deadline_ns=%llu gate_restore_error=%d rfkill=%u\n",
 		enable_shared_hotkey_dispatch || (daily_f19 && mdev->screen_flip_ready),
 		mdev->hotkey_dispatch.deadline_ns,
-		mdev->hotkey_dispatch.gate_restore_error);
+		mdev->hotkey_dispatch.gate_restore_error,
+		daily_f19 && mdev->screen_flip_ready);
 	mutex_unlock(&mdev->lock);
 	return length;
 }
 static DEVICE_ATTR_RO(shared_hotkey_state);
+
+/* Only needed to distinguish a bare multimedia F3 from a manual Super+P.
+ * Expose the same mode bit as the snapshot, never the last key or matrix.
+ */
+static ssize_t fn_key_enabled_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct mcc_device *mdev = dev_get_drvdata(dev);
+	u8 value;
+	int ret;
+
+	mutex_lock(&mdev->lock);
+	ret = !daily_f19 || mdev->removed || mdev->suspended ? -ENODEV :
+		mcc_ec_read(mdev, EC_FN_KEY_CONTROL, &value);
+	mutex_unlock(&mdev->lock);
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u\n", !!(value & FN_KEY_ENABLED_BIT));
+}
+static DEVICE_ATTR_RO(fn_key_enabled);
 
 static ssize_t ec_dispatch_show(struct device *dev, struct device_attribute *attr,
                                 char *buf)
@@ -3314,6 +3402,7 @@ static struct attribute *mcc_attributes[] = {
 	&dev_attr_screen_flip_candidate_b0_count.attr,
 	&dev_attr_hotkey_event_log.attr,
 	&dev_attr_shared_hotkey_state.attr,
+	&dev_attr_fn_key_enabled.attr,
 	&dev_attr_ec_dispatch.attr,
 	NULL,
 };

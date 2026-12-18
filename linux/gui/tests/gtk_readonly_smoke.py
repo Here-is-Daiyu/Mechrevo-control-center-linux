@@ -74,6 +74,7 @@ class KeyboardFixture:
             "connected": True,
             "writable": True,
             "welcome_supported": True,
+            "welcome_preview_supported": True,
             "state_authority": authority,
             "hid_effect_readback": True,
             "fw_version": "34.3.0.0",
@@ -124,11 +125,18 @@ class KeyboardFixture:
                     self.firmware_requests.append(request)
                     self._firmware.update(request)
                     self._firmware["id"] = {'reactive': 4, 'gaming': 0x15}.get(request.get('name'), 3)
+                result = dict(self._status(), welcome_sent=method == "SetWelcomeEffect")
+                if method == "PreviewWelcomeEffect":
+                    params = payload["params"]
+                    assert "colors" not in params
+                    result.update(mode="firmware", state_authority="hid-get-effect-0x88",
+                                  mode_effect={"active": True, "mode": "welcome-preview"},
+                                  effect=dict(self._firmware, **params, id=0x15, direction_id=0, save=False))
                 response = {
                     "schema_version": 1,
                     "id": payload["id"],
                     "ok": True,
-                    "result": dict(self._status(), welcome_sent=method == "SetWelcomeEffect"),
+                    "result": result,
                 }
                 connection.sendall(json.dumps(response).encode() + b"\n")
 
@@ -179,7 +187,7 @@ def main() -> int:
         from gi.repository import Adw, Gio, GLib, Gtk
 
         from mechrevo_cc_gui.application import MechrevoApplication
-        from mechrevo_cc_gui.ui_preferences import UiPreferences
+        from mechrevo_cc.ui_preferences import UiPreferences
         from mechrevo_cc_gui.session_hotkeys import DISPLAY_PATH, MEDIA, NativeHotkeys
         from mechrevo_cc_gui.hotkey_lifecycle import ManagedHotkeys
         from mechrevo_cc_gui import mux_page
@@ -400,26 +408,52 @@ def main() -> int:
                                 stable_oem_mode='balanced', last_transition_reason='physical-key-ec-edge')
                     payload = dict(payload, physical_key_profile_sync=sync)
                     application._model._publish(payload)
-                    application._model._publish(payload) # duplicate refresh never plays twice
+                    application._model._publish(payload)
                     phase[0] = 4
                     deadline[0] = time.monotonic()+5
                     return GLib.SOURCE_CONTINUE
-                if keyboard_fixture.methods.count('PlayModeEffect') != 1:
-                    if time.monotonic() < deadline[0]: return GLib.SOURCE_CONTINUE
-                    raise TimeoutError('optional mode effect was not sent exactly once')
+                # The session service owns playback, including while GTK is open.
+                assert "PlayModeEffect" not in keyboard_fixture.methods
                 page = window._stack.get_child_by_name('lighting')
                 if phase[0] == 4:
                     assert "SetWelcomeEffect" not in keyboard_fixture.methods
+                    model = application._model
+                    record = dict(state="recorded", name="gaming", speed=5, brightness=50,
+                                  direction="none", enabled=True, battery_brightness=0)
+                    model._publish(dict(model.payload, oem_firmware={"keyboard_welcome": record}))
+                    page._update()
                     page._welcome_slots.set_selected(1)
-                    assert "SetWelcomeEffect" not in keyboard_fixture.methods
-                    page._on_welcome_apply(None)
+                    page._load_efi.emit("clicked")
+                    assert page._welcome_params()["name"] == "gaming"
+                    assert page._welcome_slots.get_selected() == 0
+                    assert "PreviewWelcomeEffect" not in keyboard_fixture.methods
+                    page._welcome_slots.set_selected(1)
+                    assert page._welcome_preview.is_sensitive()
+                    page._welcome_preview.emit("clicked")
                     phase[0] = 5
+                    deadline[0] = time.monotonic() + 5
+                    return GLib.SOURCE_CONTINUE
+                if phase[0] == 5:
+                    if "已启动" not in page._welcome_row.get_subtitle():
+                        if time.monotonic() < deadline[0]:
+                            return GLib.SOURCE_CONTINUE
+                        raise TimeoutError(page._welcome_row.get_subtitle())
+                    assert keyboard_fixture.methods.count("PreviewWelcomeEffect") == 1
+                    assert "SetWelcomeEffect" not in keyboard_fixture.methods
+                    assert application._preferences.values["last_welcome"] is None
+                    page._on_welcome_apply(None)
+                    phase[0] = 6
                     deadline[0] = time.monotonic() + 5
                     return GLib.SOURCE_CONTINUE
                 if "欢迎指令已发送" not in page._welcome_row.get_subtitle():
                     if time.monotonic() < deadline[0]:
                         return GLib.SOURCE_CONTINUE
                     raise TimeoutError(page._welcome_row.get_subtitle())
+                assert keyboard_fixture.methods.count("SetWelcomeEffect") == 1
+                page._welcome_slots.set_selected(0)
+                page._load_welcome(None)
+                assert page._welcome_slots.get_selected() == 1
+                assert UiPreferences(runtime / 'ui.json').values["last_welcome"]["name"] == "gaming"
                 assert keyboard_fixture.methods.count("SetWelcomeEffect") == 1
                 page._mode_effect_switch.set_active(False)
                 assert not UiPreferences(runtime / 'ui.json').values['mode_effects']

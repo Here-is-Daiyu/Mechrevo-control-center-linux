@@ -56,6 +56,34 @@ class FakeInodeFlags:
 
 
 class FirmwareTests(unittest.TestCase):
+    def test_welcome_mirror_never_substitutes_timer_effect_or_color_for_direction(self):
+        raw = bytearray(synthetic_oem_magic())
+        raw[4 + 7] = 0x18
+        raw[4 + 15:4 + 31] = bytes.fromhex("1a00010400000000 0803150532080000")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "efivar"
+
+            def read():
+                path.write_bytes(raw)
+                return firmware_module.oem_magic_status(path)["keyboard_welcome"]
+
+            actual = read()
+            self.assertTrue(actual["enabled"])
+            self.assertEqual((actual["name"], actual["speed"], actual["brightness"],
+                              actual["direction"], actual["battery_brightness"]),
+                             ("gaming", 5, 50, "none", 0))
+            raw[4 + 15:4 + 31] = bytes.fromhex("1a15000000000000 0803030524080216")
+            actual = read()
+            self.assertFalse(actual["enabled"])
+            self.assertEqual((actual["name"], actual["direction"], actual["battery_brightness"]),
+                             ("wave", "left", 22))
+            raw[4 + 23:4 + 31] = b"\xff" * 8
+            self.assertEqual(read()["state"], "empty")
+            raw[4 + 23:4 + 31] = bytes.fromhex("0802030524080201")
+            self.assertEqual(read()["state"], "unknown")
+            raw[4 + 7] = 7  # Application enumeration, not this EFI keyboard type.
+            self.assertEqual(read()["state"], "unsupported")
+
     def test_door_existing_and_new_exact_key_and_original_flags(self):
         for before in (None, b"\x07\0\0\0\0", b"\x07\0\0\0\1"):
             with self.subTest(before=before), tempfile.TemporaryDirectory() as directory:

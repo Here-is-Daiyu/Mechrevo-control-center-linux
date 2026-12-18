@@ -18,7 +18,11 @@ import (
 )
 
 const (
+	eventSync       = 0x00
 	eventKey        = 0x01
+	eventMisc       = 0x04
+	scanCode        = 0x04
+	syncDropped     = 0x03
 	defaultKeyboard = "/dev/input/by-path/platform-i8042-serio-0-event-kbd"
 	rescanInterval  = 2 * time.Second
 )
@@ -63,11 +67,36 @@ var keyNames = map[uint16]string{
 	98: "KPSLASH", 99: "SYSRQ", 100: "RIGHTALT", 102: "HOME", 103: "UP",
 	104: "PAGEUP", 105: "LEFT", 106: "RIGHT", 107: "END", 108: "DOWN",
 	109: "PAGEDOWN", 110: "INSERT", 111: "DELETE", 125: "LEFTMETA",
-	126: "RIGHTMETA", 127: "COMPOSE", 193: "COPILOT", 464: "FN",
+	126: "RIGHTMETA", 127: "COMPOSE", 193: "COPILOT", 194: "F24", 464: "FN",
+	113: "F8", 114: "F9", 115: "F10", // mute, volume down/up
+	224: "F11", 225: "F12", 229: "F6", 230: "F7",
 }
 
-// This mapping is accepted only from the driver's dedicated BUS_HOST device.
-var oemKeyNames = map[uint16]string{183: "ROTATE", 189: "ROTATE", 190: "ROTATE", 656: "ROTATE"}
+// The translated AT keyboard reports the set-1 position before the Linux
+// keycode mapping. E0 is folded into bit 7. Never use this on a USB keyboard.
+var translatedScans = map[int32]uint16{
+	0x6e: 193, 0x76: 194, 0x9c: 96, 0x9d: 97, 0xa0: 113, 0xae: 114, 0xb0: 115,
+	0xb5: 98, 0xb7: 99, 0xb8: 100, 0xc7: 102, 0xc8: 103, 0xc9: 104, 0xcb: 105,
+	0xcd: 106, 0xcf: 107, 0xd0: 108, 0xd1: 109, 0xd2: 110, 0xd3: 111,
+	0xdb: 125, 0xdc: 126, 0xdd: 127, 0xf8: 464,
+}
+
+func physicalCode(scan int32, fallback uint16) uint16 {
+	if (scan >= 1 && scan <= 0x53) || scan == 0x57 || scan == 0x58 {
+		return uint16(scan)
+	}
+	if code := translatedScans[scan]; code != 0 {
+		return code
+	}
+	return fallback
+}
+
+// Only the driver's dedicated BUS_HOST device can supply these events.
+var oemKeyNames = map[uint16]string{183: "ROTATE", 189: "ROTATE", 190: "ROTATE", 656: "ROTATE", 247: "F4"}
+var oemLightScans = map[int32]string{
+	0xa5: "F2", 0xb1: "F6", 0xb2: "F7", // D2 notifications
+	0x87: "F11", 0x86: "F12", // ACPI internal panel
+}
 
 func Start(
 	ctx context.Context,
@@ -217,6 +246,12 @@ func readDevice(ctx context.Context, path string, output chan<- Activity) {
 		case <-readerDone:
 		}
 	}()
+	if kind == "keyboard" {
+		name, _ := os.ReadFile(filepath.Join("/sys/class/input", filepath.Base(path), "device/name"))
+		if strings.TrimSpace(string(name)) != "AT Translated Set 2 keyboard" {
+			kind = "untranslated"
+		}
+	}
 	decodeKind(file, output, kind)
 	close(readerDone)
 }
@@ -232,12 +267,10 @@ func decodeKind(reader io.Reader, output chan<- Activity, kind string) {
 		default:
 		}
 	}
-	var fnDown bool
-	if kind == "keyboard" {
-		chord := &keyboardChord{emit: emit}
-		defer chord.finish()
-		emit = chord.press
-	}
+	chord := &keyboardChord{emit: emit, multimediaFirst: multimediaFirst}
+	defer chord.finish()
+	var scan int32
+	var fnDown, dropped bool
 	for {
 		var event inputEvent
 		if err := binary.Read(reader, binary.LittleEndian, &event); err != nil {
@@ -247,7 +280,46 @@ func decodeKind(reader io.Reader, output chan<- Activity, kind string) {
 			}
 			return
 		}
-		if kind == "keyboard" && event.Type == eventKey && event.Code == 464 {
+		if event.Type == eventSync {
+			scan = 0
+			if event.Code == syncDropped {
+				dropped, fnDown = true, false
+				chord.discard()
+			} else if event.Code == 0 {
+				dropped = false
+			}
+			continue
+		}
+		if dropped {
+			continue
+		}
+		if kind == "oem-macro" {
+			// The kernel emits scan-only hints for light origins. RFKill
+			// and rotation are normal key presses and still reach the desktop.
+			if event.Type == eventMisc && event.Code == scanCode {
+				if key := oemLightScans[event.Value]; key != "" {
+					emit(key)
+				}
+			} else if event.Type == eventKey && event.Value == 1 && oemKeyNames[event.Code] != "" {
+				emit(oemKeyNames[event.Code])
+			}
+			continue
+		}
+		if kind == "keyboard" && event.Type == eventMisc && event.Code == scanCode {
+			scan = event.Value
+			continue
+		}
+		if event.Type != eventKey {
+			continue
+		}
+		code := physicalCode(scan, event.Code)
+		scan = 0
+		// A scan is metadata, never an independent press. Preserve the
+		// existing keyboard-only filter even for remapped button events.
+		if event.Code == 0 || (event.Code >= 0x100 && keyNames[event.Code] == "") {
+			continue
+		}
+		if code == 464 {
 			if event.Value == 1 && fnDown {
 				continue
 			}
@@ -255,98 +327,102 @@ func decodeKind(reader io.Reader, output chan<- Activity, kind string) {
 				fnDown = event.Value == 1
 			}
 		}
-		// BTN_* starts at 0x100. Fn and other KEY_* events above that
-		// boundary are accepted only when they map to the physical keyboard.
-		if event.Type != eventKey || event.Code == 0 || (event.Value != 1 && event.Value != 2) ||
-			(kind != "oem-macro" && event.Code >= 0x100 && keyNames[event.Code] == "") {
-			continue
+		switch event.Value {
+		case 0:
+			chord.finish() // A released prefix cannot start a later macro.
+		case 1:
+			chord.press(keyNames[code], fnDown, event.Seconds*1_000_000+event.Microseconds)
+		case 2:
+			emit("") // Keep the idle timer alive without a new ripple.
 		}
-		activity := Activity{}
-		if kind == "oem-macro" {
-			// Only a genuine OEM macro press creates a ripple. Never consume or
-			// inject display rotation, arbitrary F-keys or external input.
-			if oemKeyNames[event.Code] == "" || event.Value != 1 {
-				continue
-			}
-			activity.PhysicalKey = oemKeyNames[event.Code]
-		} else {
-			if event.Value == 1 {
-				activity.PhysicalKey = keyNames[event.Code]
-				if event.Code == 194 {
-					activity.PhysicalKey = "F24"
-				}
-			}
-		}
-		emit(activity.PhysicalKey)
 	}
 }
 
-// Firmware emits Super+P, Super+Ctrl+F24 and Super+Shift+F23 for F3, F5 and Copilot.
-// Hold only the possible prefix on this device, across evdev SYN frames.
+// Only consult the mode bit for the ambiguous Super+P prefix without Fn.
+// Older drivers lack this attribute. Preserve the actual keys in that case.
+func multimediaFirst() bool {
+	data, err := os.ReadFile("/sys/class/misc/mechrevo-canglong16x/device/fn_key_enabled")
+	return err == nil && strings.TrimSpace(string(data)) == "1"
+}
+
+// EC 0xb3b3, 0x1c333 and 0xbae7 emit left-side modifiers. The timeout
+// bounds display latency, while evdev timestamps also reject stale queued input.
 const chordWindow = 30 * time.Millisecond
 
 type keyboardChord struct {
-	mu      sync.Mutex
-	emit    func(string)
-	pending []string
-	timer   *time.Timer
+	mu              sync.Mutex
+	emit            func(string)
+	multimediaFirst func() bool
+	pending         []string
+	started         int64
+	timer           *time.Timer
 }
 
 func (c *keyboardChord) flush() {
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
 	for _, key := range c.pending {
 		c.emit(key)
 	}
 	c.pending = nil
-	c.timer = nil
 }
 
 func (c *keyboardChord) finish() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.timer != nil {
-		c.timer.Stop()
-		c.flush()
-	}
+	c.flush()
 }
 
-func (c *keyboardChord) press(key string) {
+func (c *keyboardChord) discard() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	meta := key == "LEFTMETA" || key == "RIGHTMETA"
-	modifier := meta || strings.HasSuffix(key, "SHIFT") || strings.HasSuffix(key, "CTRL")
+	c.pending = nil
+	c.flush()
+}
+
+func (c *keyboardChord) press(key string, fnDown bool, stamp int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.pending) != 0 && (stamp < c.started || stamp-c.started > chordWindow.Microseconds()) {
+		c.flush()
+	}
+	meta := key == "LEFTMETA"
+	modifier := meta || key == "LEFTSHIFT" || key == "LEFTCTRL"
 	if len(c.pending) == 1 {
-		firstMeta := strings.HasSuffix(c.pending[0], "META")
+		firstMeta := c.pending[0] == "LEFTMETA"
 		if modifier && firstMeta != meta {
 			c.pending = append(c.pending, key)
 			return
 		}
-		if firstMeta && key == "P" {
+		if firstMeta && key == "P" && (fnDown || c.multimediaFirst()) {
 			c.pending = nil
 			key = "F3"
 		}
 	}
-	if c.timer != nil {
-		c.timer.Stop()
-		if len(c.pending) == 2 {
-			pair := strings.Join(c.pending, "")
-			switch {
-			case key == "COPILOT" && strings.Contains(pair, "SHIFT"):
-				c.pending = nil
-			case key == "F24" && strings.Contains(pair, "CTRL"):
-				c.pending = nil
-				key = "F5"
+	// F23/F24 have no separate switches here. If a modifier was already
+	// held, evdev can omit its make. Keep unrelated pending modifiers.
+	if key == "COPILOT" || key == "F24" {
+		for _, prefix := range c.pending {
+			if prefix == "LEFTMETA" || (key == "COPILOT" && prefix == "LEFTSHIFT") ||
+				(key == "F24" && prefix == "LEFTCTRL") {
+				continue
 			}
+			c.emit(prefix)
 		}
-		c.flush()
-	}
-	if !modifier {
+		c.pending = nil
 		if key == "F24" {
-			key = "" // No standalone F24 on the physical layout.
+			key = "F5"
 		}
+	}
+	c.flush()
+	if !modifier {
 		c.emit(key)
 		return
 	}
 	c.pending = []string{key}
+	c.started = stamp
 	var timer *time.Timer
 	timer = time.AfterFunc(chordWindow, func() {
 		c.mu.Lock()

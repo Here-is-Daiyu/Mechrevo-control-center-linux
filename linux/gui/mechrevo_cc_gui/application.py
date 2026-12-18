@@ -12,20 +12,20 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from .dbus_adapter import DbusReadonlyAdapter
-from .keyboard_light import RIPPLE_HIGH_BRIGHTNESS, KeyboardLightClient, KeyboardLightError
+from .keyboard_light import RIPPLE_HIGH_BRIGHTNESS, KeyboardLightClient, KeyboardLightError, keyboard_ready
 from .input_sync import InputStateSync
 from .touchpad import TouchpadControl, MODES as TOUCHPAD_MODES
 from .session_controls import SessionRadios
 from .session_page import SessionControlsGroup
 from .hotkey_lifecycle import ManagedHotkeys
 from .hotkey_page import NativeHotkeysGroup
-from .ui_preferences import MODE_STYLES, UiPreferences
+from mechrevo_cc.firmware import WELCOME_BRIGHTNESS, WELCOME_SPEEDS
+from mechrevo_cc.ui_preferences import MODE_STYLES, UiPreferences
 from .preview_client import PreviewClient
 from .daily_client import DailyClient
 from .preview_page import PreviewPage
 from .daily_page import add_daily_control
 from .diagnostics_page import DiagnosticsPage
-from .mode_effect import ModeEffectObserver
 from .mux_page import MuxGroup
 from .curve_optimizer_page import CurveOptimizerGroup
 from .model import (
@@ -667,7 +667,7 @@ class LightingPage(Adw.PreferencesPage):
             sensitive=preferences is not None and preferences.error is None)
         self._mode_effect_switch.set_name("mode-effect-switch")
         self._mode_effect_row = Adw.ActionRow(title="性能键切换灯效", subtitle="办公绿 · 均衡蓝 · 狂暴红")
-        self._mode_effect_row.set_tooltip_text("应用运行期间，实体模式变化播放所选灯效，随后恢复原灯效；关灯时不点亮。")
+        self._mode_effect_row.set_tooltip_text("登录桌面后，按性能键切换模式即可播放，关闭控制中心后也有效。播放后恢复原灯效，关灯时保持熄灭。")
         self._mode_effect_row.add_suffix(self._mode_effect_switch)
         self._mode_effect_switch.connect("state-set", self._set_mode_effects)
         self._firmware_group.add(self._mode_effect_row)
@@ -744,14 +744,22 @@ class LightingPage(Adw.PreferencesPage):
             group.add(row)
 
     def _welcome_group(self) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(title="开机欢迎灯效")
+        group = Adw.PreferencesGroup(
+            title="开机欢迎灯效",
+            description="试播沿用日常色槽，3 秒后恢复。HID 试写直接发送给键盘，不改 EFI。断电保存需冷启动确认。",
+        )
+        self._welcome_efi = Adw.ActionRow(title="原厂 EFI 记录")
+        self._load_efi = _command_button("载入参数", "document-open-symbolic")
+        self._load_efi.connect("clicked", self._load_welcome)
+        self._welcome_efi.add_suffix(self._load_efi)
+        group.add(self._welcome_efi)
         self._welcome_effects = (("单色", "single"),) + FIRMWARE_EFFECTS
         self._welcome_effect = _dropdown(self._welcome_effects, selected=2)
         self._add_control_row(group, "开机动画", self._welcome_effect)
         options = Adw.ExpanderRow(title="动画与配色")
         group.add(options)
         self._welcome_speed = _dropdown(tuple((str(n), str(n)) for n in range(1, 6)), selected=2)
-        self._welcome_brightness = _dropdown(tuple((str(n), str(n)) for n in (0, 8, 22, 36, 50)), selected=3)
+        self._welcome_brightness = _dropdown(tuple((str(n), str(n)) for n in WELCOME_BRIGHTNESS), selected=3)
         self._welcome_direction = _dropdown(FIRMWARE_DIRECTIONS, selected=1)
         self._add_control_row(options, "速度档位", self._welcome_speed)
         self._add_control_row(options, "亮度", self._welcome_brightness)
@@ -773,26 +781,103 @@ class LightingPage(Adw.PreferencesPage):
                 button.set_sensitive(index < count)
         self._welcome_slots.connect("notify::selected", show_slots)
         show_slots()
-        apply = _command_button("写入欢迎灯效", "document-save-symbolic")
+        self._welcome_history = Adw.ActionRow(title="上次发送的方案")
+        load_last = _command_button("载入", "document-open-symbolic")
+        load_last.connect("clicked", self._load_welcome)
+        self._welcome_history.add_suffix(load_last)
+        group.add(self._welcome_history)
+        self._show_welcome_history()
+        self._welcome_preview = _command_button("试播 3 秒", "media-playback-start-symbolic")
+        self._welcome_preview.connect("clicked", self._on_welcome_preview)
+        self._welcome_brightness.connect("notify::selected", lambda *_: self._update_preview_button())
+        apply = _command_button("HID 试写", "document-save-symbolic")
         apply.connect("clicked", self._on_welcome_apply)
-        self._welcome_row = Adw.ActionRow(title="开机时使用")
+        self._welcome_row = Adw.ActionRow(title="欢迎灯效操作")
+        self._welcome_row.add_suffix(self._welcome_preview)
         self._welcome_row.add_suffix(apply)
         group.add(self._welcome_row)
         self._welcome_controls = group
         return group
+
+    def _welcome_description(self, plan) -> str:
+        names = {value: label for label, value in self._welcome_effects}
+        directions = {value: label for label, value in FIRMWARE_DIRECTIONS}
+        if (not plan or plan.get("name") not in names or plan.get("direction") not in directions
+                or plan.get("speed") not in WELCOME_SPEEDS or plan.get("brightness") not in WELCOME_BRIGHTNESS):
+            return ""
+        return (f'{names[plan["name"]]} · 速度 {WELCOME_SPEEDS.index(plan["speed"]) + 1} 档 · '
+                f'亮度 {plan["brightness"]} · {directions[plan["direction"]]}')
+
+    def _show_welcome_efi(self) -> None:
+        firmware = _mapping(self._model.payload.get("oem_firmware"))
+        plan = _mapping(firmware.get("keyboard_welcome"))
+        state = plan.get("state")
+        description = self._welcome_description(plan) if state == "recorded" else ""
+        self._efi_plan = plan if description else None
+        self._load_efi.set_visible(bool(description))
+        if description:
+            power = "已启用" if plan.get("enabled") else "已关闭"
+            text = f'{power} · {description} · 电池亮度 {plan.get("battery_brightness")}'
+        else:
+            text = {
+                "empty": "效果记录为空",
+                "unsupported": "当前机型的记录格式未确认",
+                "unknown": "记录格式或参数未知，无法载入",
+            }.get(state, "未取得原厂记录")
+        self._welcome_efi.set_subtitle(text)
+        self._welcome_efi.set_tooltip_text(
+            "EFI 仅记录参数，可能与键盘开机时实际播放的效果不同。载入不含配色、开关和电池亮度。"
+        )
+
+    def _show_welcome_history(self) -> None:
+        plan = self._preferences.values.get("last_welcome") if self._preferences else None
+        description = self._welcome_description(plan)
+        self._welcome_history.set_visible(bool(description))
+        if description:
+            slots = len(plan["colors"])
+            palette = f"前 {slots} 色" if slots else "沿用配色"
+            self._welcome_history.set_subtitle(f"{description} · {palette}")
+
+    def _load_welcome(self, _button: Gtk.Button) -> None:
+        from_efi = _button is self._load_efi
+        plan = self._efi_plan if from_efi else self._preferences.values["last_welcome"]
+        if not plan:
+            return
+        _set_dropdown_value(self._welcome_effect, self._welcome_effects, plan["name"])
+        _set_dropdown_value(self._welcome_direction, FIRMWARE_DIRECTIONS, plan["direction"])
+        self._welcome_speed.set_selected(WELCOME_SPEEDS.index(plan["speed"]))
+        self._welcome_brightness.set_selected(WELCOME_BRIGHTNESS.index(plan["brightness"]))
+        colors = plan.get("colors", [])
+        self._welcome_slots.set_selected(len(colors))
+        for button, color in zip(self._welcome_colors, colors, strict=False):
+            _set_color(button, tuple(bytes.fromhex(color)))
+        self._welcome_row.set_subtitle(
+            "已载入 EFI 参数，配色沿用键盘现值，尚未发送。" if from_efi else "已载入本地记录，尚未发送。"
+        )
+
+    def _update_preview_button(self, status=None) -> None:
+        status = status or self._keyboard_status()
+        self._welcome_preview.set_sensitive(
+            status.get("welcome_preview_supported") is True and self._welcome_brightness.get_selected() != 0
+        )
+
+    def _welcome_params(self) -> dict[str, object]:
+        return {
+            "name": _dropdown_value(self._welcome_effect, self._welcome_effects),
+            "speed": WELCOME_SPEEDS[self._welcome_speed.get_selected()],
+            "brightness": WELCOME_BRIGHTNESS[self._welcome_brightness.get_selected()],
+            "direction": _dropdown_value(self._welcome_direction, FIRMWARE_DIRECTIONS),
+        }
+
+    def _on_welcome_preview(self, _button: Gtk.Button) -> None:
+        self._submit("welcome-preview", self._welcome_params())
 
     def _on_welcome_apply(self, _button: Gtk.Button) -> None:
         colors = []
         for button in self._welcome_colors[:self._welcome_slots.get_selected()]:
             rgba = button.get_rgba()
             colors.append("".join(f"{round(value * 255):02x}" for value in (rgba.red, rgba.green, rgba.blue)))
-        self._submit("welcome", {
-            "name": _dropdown_value(self._welcome_effect, self._welcome_effects),
-            "speed": (10, 7, 5, 3, 1)[self._welcome_speed.get_selected()],
-            "brightness": (0, 8, 22, 36, 50)[self._welcome_brightness.get_selected()],
-            "direction": _dropdown_value(self._welcome_direction, FIRMWARE_DIRECTIONS),
-            "colors": colors,
-        })
+        self._submit("welcome", {**self._welcome_params(), "colors": colors})
 
     def _keyboard_status(self) -> Mapping[str, object]:
         return _mapping(self._model.payload.get("keyboard_light"))
@@ -800,18 +885,7 @@ class LightingPage(Adw.PreferencesPage):
     def _keyboard_ready(
         self, status: Mapping[str, object] | None = None
     ) -> bool:
-        if self._keyboard_control is None:
-            return False
-        status = status or self._keyboard_status()
-        return bool(
-            status.get("available") and status.get("connected")
-            and status.get("writable") and status.get("hid_effect_readback")
-            and status.get("state_authority") in (
-                "hid-get-effect-0x88", "software-ripple+hid-user-mode-0x88",
-                "hid-get-effect-0x88-off-marker",
-            )
-            and not _mapping(status.get("idle_timer")).get("sleeping")
-        )
+        return self._keyboard_control is not None and keyboard_ready(status or self._keyboard_status())
 
     def _update(
         self,
@@ -919,12 +993,15 @@ class LightingPage(Adw.PreferencesPage):
             if isinstance(ripple_label, Gtk.Label):
                 ripple_label.set_label("更新按键涟漪" if mode == "custom" else "启用按键涟漪")
         ready = self._keyboard_ready(status) and self._command_lifecycle.can_begin
+        self._show_welcome_efi()
         self._welcome_controls.set_sensitive(ready and status.get("welcome_supported") is True)
+        self._welcome_row.set_sensitive(mode in ("firmware", "custom"))
+        self._update_preview_button(status)
         terminal_error = self._command_lifecycle.terminal_error
         if terminal_error:
             self._command_row.set_subtitle(f"失败：{reason_text(terminal_error)}")
         elif _mapping(status.get("mode_effect")).get("last_error"):
-            self._command_row.set_subtitle("模式灯效恢复失败：" + reason_text(status["mode_effect"]["last_error"]))
+            self._command_row.set_subtitle("临时灯效恢复失败：" + reason_text(status["mode_effect"]["last_error"]))
         for control in (
             self._effect, self._color, self._direction,
             self._firmware_speed, self._firmware_brightness, self._reactive,
@@ -987,12 +1064,6 @@ class LightingPage(Adw.PreferencesPage):
     def _submit(self, operation: str, argument: Mapping[str, object]) -> None:
         if not self._keyboard_ready():
             return
-        # Automatic overlays require a known live effect. Explicit full-effect
-        # commands remain available to recover an anomalous raw read-back.
-        if operation == "mode-effect":
-            status = self._keyboard_status()
-            if status.get("mode") not in ("firmware", "custom") or not isinstance(status.get("brightness"), int):
-                return
         client = self._keyboard_control
         if client is None:
             return
@@ -1001,6 +1072,8 @@ class LightingPage(Adw.PreferencesPage):
             return
         if operation == "welcome":
             self._welcome_row.set_subtitle("正在发送欢迎指令并恢复日常灯效…")
+        elif operation == "welcome-preview":
+            self._welcome_row.set_subtitle("准备试播，保留当前色槽…")
         self._command_row.set_subtitle("正在执行并等待 HID 回读")
         self._update()
 
@@ -1017,8 +1090,8 @@ class LightingPage(Adw.PreferencesPage):
                     )
                 elif operation == "welcome":
                     status = client.set_welcome_effect(**argument)
-                elif operation == "mode-effect":
-                    status = client.play_mode_effect(**argument)
+                elif operation == "welcome-preview":
+                    status = client.preview_welcome_effect(**argument)
                 else:
                     status = client.set_custom_ripple(  # type: ignore[arg-type]
                         **argument
@@ -1075,20 +1148,31 @@ class LightingPage(Adw.PreferencesPage):
                     if command_warning
                     else "已写入，并通过 HID 回读确认"
                 )
-            if operation == "welcome":
-                if not error:
-                    terminal_text = "欢迎指令已发送，日常灯效已恢复。"
+            if operation == "welcome" and not error:
+                terminal_text = "欢迎指令已发送，日常参数已回读。开机效果待冷启动确认。"
+                if argument["colors"]:
+                    terminal_text += "请核对日常配色。"
+                if self._preferences is not None:
+                    try:
+                        self._preferences.set("last_welcome", dict(argument))
+                        self._show_welcome_history()
+                    except (OSError, RuntimeError, ValueError) as save_error:
+                        terminal_text += "本地记录保存失败：" + str(save_error)
+            elif operation == "welcome-preview" and not error:
+                terminal_text = "已启动 3 秒试播，未写入色槽和开机方案。"
+            if operation in ("welcome", "welcome-preview"):
                 self._welcome_row.set_subtitle(terminal_text)
             self._command_row.set_subtitle(terminal_text)
             if not error:
-                self._firmware_initialized = False
-                self._ripple_initialized = False
+                if operation not in ("welcome", "welcome-preview"):
+                    self._firmware_initialized = False
+                    self._ripple_initialized = False
                 if status is not None:
                     # The command response is the daemon's normalized HID
                     # read-back. Publish it into the model so an older global
                     # Status collection cannot overwrite the successful click.
                     self._model.publish_keyboard_status(status)
-                    self._update(status, force_controls=True)
+                    self._update(status, force_controls=operation not in ("welcome", "welcome-preview"))
             else:
                 self._update()
             self._model.refresh_async(GLib.idle_add, queue_if_busy=True)
@@ -1399,20 +1483,6 @@ class MainWindow(Adw.ApplicationWindow):
             "diagnostics": lambda: DiagnosticsPage(model, self._copy_diagnostics, daily(),
                 self._ensure_page("previews"), self._open_previews),
         }
-        if preferences is not None and keyboard_control is not None:
-            observer = ModeEffectObserver()
-            def on_mode_change(_summary):
-                if self._notifications.closed:
-                    return
-                mode = observer.observe(model.payload, enabled=preferences.values.get("mode_effects", False))
-                if mode:
-                    page = self._ensure_page("lighting")
-                    if page._command_lifecycle.can_begin:
-                        page._submit("mode-effect", {
-                            "mode": mode, "style": preferences.values["mode_style"],
-                        })
-            model.connect(on_mode_change)
-            on_mode_change(model.summary)
 
         self._sidebar = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self._sidebar.set_size_request(210, -1)
