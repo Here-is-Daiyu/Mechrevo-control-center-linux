@@ -32,6 +32,9 @@ const (
 // without creating extra software ripple origins.
 type Activity struct {
 	PhysicalKey string
+	// Only AP-owned D2 events request a change. F6/F7 key names also
+	// occur on the AT keyboard and are only ripple origins there.
+	BrightnessDirection int
 }
 
 // Status describes the live evdev monitor. Paths are canonical event-device
@@ -261,12 +264,13 @@ func decode(reader io.Reader, output chan<- Activity) {
 }
 
 func decodeKind(reader io.Reader, output chan<- Activity, kind string) {
-	emit := func(key string) {
+	send := func(activity Activity) {
 		select {
-		case output <- Activity{PhysicalKey: key}:
+		case output <- activity:
 		default:
 		}
 	}
+	emit := func(key string) { send(Activity{PhysicalKey: key}) }
 	chord := &keyboardChord{emit: emit, multimediaFirst: multimediaFirst}
 	defer chord.finish()
 	var scan int32
@@ -294,11 +298,17 @@ func decodeKind(reader io.Reader, output chan<- Activity, kind string) {
 			continue
 		}
 		if kind == "oem-macro" {
-			// The kernel emits scan-only hints for light origins. RFKill
-			// and rotation are normal key presses and still reach the desktop.
+			// RFKill and rotation are normal desktop key presses.
 			if event.Type == eventMisc && event.Code == scanCode {
 				if key := oemLightScans[event.Value]; key != "" {
-					emit(key)
+					activity := Activity{PhysicalKey: key}
+					switch event.Value {
+					case 0xb1:
+						activity.BrightnessDirection = -1
+					case 0xb2:
+						activity.BrightnessDirection = 1
+					}
+					send(activity)
 				}
 			} else if event.Type == eventKey && event.Value == 1 && oemKeyNames[event.Code] != "" {
 				emit(oemKeyNames[event.Code])

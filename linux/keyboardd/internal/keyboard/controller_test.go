@@ -372,8 +372,8 @@ func TestSetFirmwareEffectValidatesAndPersistsAfterReadback(t *testing.T) {
 			want: `unsupported keyboard mode "invented"`,
 		},
 		{
-			body: `{"schema_version":1,"mode":"firmware","firmware":{"name":"wave","speed":4,"brightness":99,"color":"blue","direction":"left","reactive":false},"idle_timeout_seconds":20}`,
-			want: "brightness must be between 0 and 50",
+			body: `{"schema_version":1,"mode":"firmware","firmware":{"name":"wave","speed":4,"brightness":101,"color":"blue","direction":"left","reactive":false},"idle_timeout_seconds":20}`,
+			want: "brightness must be between 0 and 100",
 		},
 	}
 	for _, invalid := range invalidConfigs {
@@ -647,12 +647,12 @@ func TestCustomStartFailureRestoresPreviousFirmwareState(t *testing.T) {
 }
 
 func TestBrightnessMismatchRestoresPreviousEffect(t *testing.T) {
-	before := usb.Effect{0x0e, 7, 40, 7, 1, 0}
+	before := usb.Effect{0x0e, 7, 80, 7, 1, 0}
 	hardware := &fakeHardware{
 		connected: true, effect: before, brightnessMisses: 1,
 	}
 	controller := NewController(func() (Hardware, error) { return hardware, nil }, "")
-	_, err := controller.SetBrightness(25)
+	_, err := controller.SetBrightness(100)
 	if err == nil || !strings.Contains(err.Error(), "read-back mismatch") {
 		t.Fatalf("brightness mismatch error = %v", err)
 	}

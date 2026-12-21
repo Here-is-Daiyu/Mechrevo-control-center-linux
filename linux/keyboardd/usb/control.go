@@ -24,6 +24,16 @@ const (
 
 type Effect [6]byte
 
+// MaxBrightness bounds the raw HID field we send, not measured light output.
+const MaxBrightness = 100
+
+func ValidateBrightness(level int) error {
+	if level < 0 || level > MaxBrightness {
+		return fmt.Errorf("brightness must be between 0 and %d", MaxBrightness)
+	}
+	return nil
+}
+
 func (d *Device) ctrlWriteLocked(data []byte) error {
 	if d.closed || d.dev == nil {
 		return fmt.Errorf("USB device is closed")
@@ -57,6 +67,9 @@ func (d *Device) ctrlReadLocked(data []byte) error {
 }
 
 func (d *Device) SetEffect(control, effectID, speed, brightness, color, direction byte, save bool) error {
+	if err := ValidateBrightness(int(brightness)); err != nil {
+		return err
+	}
 	saveByte := byte(0)
 	if save {
 		saveByte = 1
@@ -75,6 +88,9 @@ func (d *Device) SetEffect(control, effectID, speed, brightness, color, directio
 }
 
 func (d *Device) SetBrightness(level byte) error {
+	if err := ValidateBrightness(int(level)); err != nil {
+		return err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.ctrlWriteLocked([]byte{cmdSetBrightness, 0x02, level, 0, 0, 0, 0, 0})
@@ -85,6 +101,9 @@ func (d *Device) TurnOff() error {
 }
 
 func (d *Device) EnableUserMode(brightness byte) error {
+	if err := ValidateBrightness(int(brightness)); err != nil {
+		return err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err := d.ctrlWriteLocked([]byte{

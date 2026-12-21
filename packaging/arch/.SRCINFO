@@ -1,7 +1,7 @@
 pkgbase = mechrevo-control-center
 	pkgdesc = Unified Mechrevo control center, profile synchronization, and ITE8291 keyboard owner
 	pkgver = 0.2.0
-	pkgrel = 62
+	pkgrel = 63
 	install = mechrevo-control-center.install
 	arch = x86_64
 	license = GPL-3.0-only
@@ -22,6 +22,8 @@ pkgbase = mechrevo-control-center
 	depends = python
 	depends = python-gobject
 	depends = systemd
+	optdepends = upower: desktop keyboard backlight controls and OSD
+	optdepends = brightnessctl: command-line keyboard backlight control
 	optdepends = gnome-control-center: Fn+F3 display settings in GNOME
 	optdepends = networkmanager: per-user Wi-Fi switch in the input page
 	optdepends = bluez: per-user Bluetooth switch in the input page

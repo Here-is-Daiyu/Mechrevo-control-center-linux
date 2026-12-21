@@ -568,12 +568,20 @@ func TestDedicatedRadioAndScanOnlyLightHints(t *testing.T) {
 	}
 	out := make(chan Activity, 8)
 	decodeKind(&encoded, out, "oem-macro")
+	for _, code := range []uint16{64, 65} {
+		if err := binary.Write(&encoded, binary.LittleEndian, inputEvent{Type: eventKey, Code: code, Value: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decode(&encoded, out)
 	close(out)
 	var keys []string
+	var directions []int
 	for activity := range out {
 		keys = append(keys, activity.PhysicalKey)
+		directions = append(directions, activity.BrightnessDirection)
 	}
-	if fmt.Sprint(keys) != "[F4 F2 F6 F7 F11 F12]" {
-		t.Fatalf("unexpected D2 origins %v", keys)
+	if fmt.Sprint(keys) != "[F4 F2 F6 F7 F11 F12 F6 F7]" || fmt.Sprint(directions) != "[0 0 -1 1 0 0 0 0]" {
+		t.Fatalf("unexpected D2 origins %v, steps %v", keys, directions)
 	}
 }

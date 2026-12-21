@@ -14,6 +14,8 @@
 #include <linux/input.h>
 #include <linux/jiffies.h>
 #include <linux/kref.h>
+#include <linux/leds.h>
+#include <linux/poll.h>
 #include <linux/timekeeping.h>
 #include <linux/miscdevice.h>
 #include <linux/delay.h>
@@ -285,7 +287,18 @@ struct mcc_session {
 	unsigned long igpu_deadline;
 };
 
+struct mcc_kbd {
+	struct led_classdev led;
+	struct miscdevice misc;
+	wait_queue_head_t wait;
+	spinlock_t lock; /* LED callbacks can run in atomic context. */
+	u32 sequence, delivered, requested, confirmed;
+	bool queued, ready, dead;
+	bool registered, opened;
+};
+
 struct mcc_device {
+	struct mcc_kbd kbd;
 	struct acpi_battery_hook battery_hook;
 	struct power_supply *charge_battery;
 	struct acpi_device *adev;
@@ -762,12 +775,20 @@ static void mcc_screen_flip_notify(struct wmi_device *wdev,
 	if (record.action == MCC_HOTKEY_RFKILL_KEY &&
 	    mcc_hotkey_repeat(&mdev->hotkey_dispatch.last_rfkill_ns, record.boottime_ns))
 		record.action = MCC_HOTKEY_RFKILL_REPEAT;
-	if (record.active && !busy && record.kind == MCC_HOTKEY_FN_LIGHT) {
-		/* A5 can also follow a software Win-lock change. */
-		u8 expected = payload == 0xa5 ? 0xae : payload == 0xb1 ? 0xb2 : 0xb3;
-
-		if (mcc_light_hint(mdev, expected, payload))
+	if (record.active && record.kind == MCC_HOTKEY_FN_LIGHT) {
+		/* AP-owned B1/B2 are the actual keyboard backlight requests.
+		 * The last-key latch can already have changed on a quick tap.
+		 * Keep these scan-only: keyboardd handles the step and the LED
+		 * class reports the result, without a second desktop key action.
+		 */
+		if (payload == 0xb1 || payload == 0xb2) {
+			input_event(mdev->screen_flip_input, EV_MSC, MSC_SCAN, payload);
+			input_sync(mdev->screen_flip_input);
 			record.action = MCC_HOTKEY_FN_SCAN;
+		} else if (!busy && mcc_light_hint(mdev, 0xae, payload)) {
+			/* A5 can also follow a software Win-lock change. */
+			record.action = MCC_HOTKEY_FN_SCAN;
+		}
 	}
 	if (!valid)
 		mdev->screen_flip_unexpected_count++;
@@ -2577,6 +2598,7 @@ static int mcc_apply_lid_logo(struct mcc_device *mdev,
 
 #include "mechrevo_daily_performance.h"
 #include "mechrevo_daily_controls.h"
+#include "mechrevo_kbd_backlight.h"
 
 static int mcc_open(struct inode *inode, struct file *file)
 {
@@ -3470,6 +3492,10 @@ static int mcc_probe(struct platform_device *pdev)
 	if (ret)
 		goto deregister_misc;
 
+	ret = mcc_kbd_register(mdev, dev);
+	if (ret)
+		dev_warn(dev, "keyboard backlight bridge unavailable: %d\n", ret);
+
 	if (enable_daily_controls) {
 		mdev->battery_hook.name = "Mechrevo MRO57 charge threshold";
 		mdev->battery_hook.add_battery = mcc_battery_add;
@@ -3505,6 +3531,7 @@ static void mcc_remove(struct platform_device *pdev)
 	mdev->screen_flip_validation_done = true;
 	mdev->removed = true;
 	mutex_unlock(&mdev->lock);
+	mcc_kbd_unregister(mdev);
 	cancel_delayed_work_sync(&mdev->screen_flip_validation_work);
 
 	mutex_lock(&mdev->lock);

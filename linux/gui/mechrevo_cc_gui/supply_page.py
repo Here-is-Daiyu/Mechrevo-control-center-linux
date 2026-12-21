@@ -2,6 +2,7 @@ import json
 
 from gi.repository import Adw, Gtk
 from mechrevo_cc.battery_eco import OWNED
+from mechrevo_cc.keyboard_light import MAX_BRIGHTNESS
 from mechrevo_cc.supply_policy import MODES, SOURCES, read_config
 from .power_settings import apply_setting
 
@@ -21,7 +22,8 @@ class SupplyGroup(Adw.PreferencesGroup):
             box.append(Gtk.Label(label=title, css_classes=["heading"]))
             mode = Gtk.DropDown.new_from_strings(["保持现状", "办公", "平衡", "狂暴"])
             mode.set_selected(MODES.index(config[source]["mode"]))
-            bright = Gtk.DropDown.new_from_strings(["保持现状"] + [str(i) for i in range(51)])
+            bright = Gtk.DropDown.new_from_strings(["保持现状"] + [str(i) for i in range(MAX_BRIGHTNESS + 1)])
+            bright.set_enable_search(True)
             value = config[source]["brightness"]
             bright.set_selected(0 if value is None else value + 1)
             for widget, label in ((mode, "性能档"), (bright, "键盘亮度")):

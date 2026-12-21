@@ -55,6 +55,7 @@ def main() -> int:
         activation = root / "usr/share/dbus-1/system-services/org.mechrevo.ControlCenter1.service"
         policy = root / "usr/share/dbus-1/system.d/org.mechrevo.ControlCenter1.conf"
         udev = root / "usr/lib/udev/rules.d/70-mechrevo-control-center-ite8291.rules"
+        backlight_rule = root / "usr/lib/udev/rules.d/99-zz-mechrevo-kbd-backlight.rules"
         cli = root / "usr/lib/mechrevo-control-center/mechrevo-cc"
         package = root / "usr/lib/mechrevo-control-center/userspace/mechrevo_cc"
         gui_package = root / "usr/lib/mechrevo-control-center/gui/mechrevo_cc_gui"
@@ -73,7 +74,7 @@ def main() -> int:
         required = (
             launcher, unit, keyboard_daemon, keyboard_unit, color_recovery_unit,
             activation, policy,
-            udev, cli, gui_launcher, activation_helper, desktop, documentation,
+            udev, backlight_rule, cli, gui_launcher, activation_helper, desktop, documentation,
             default_icc, srgb_icc,
             project_license, gousb_license, keymap, modules_load, modprobe,
             examples / "custom-runtime-default.json",
@@ -84,6 +85,7 @@ def main() -> int:
             dkms / "mechrevo_daily_controls.h",
             dkms / "mechrevo_daily_performance.h",
             dkms / "mechrevo_hotkey_dispatch.h",
+            dkms / "mechrevo_kbd_backlight.h",
             package / "service.py", package / "status_cache.py",
             package / "profile_sync.py", package / "keyboard_light.py",
             package / "logo_preview.py", package / "preview_authorization.py",
@@ -106,7 +108,7 @@ def main() -> int:
         assert stat.S_IMODE(cli.stat().st_mode) == 0o755
         assert stat.S_IMODE((dkms / "dkms-build").stat().st_mode) == 0o755
         assert all(stat.S_IMODE(path.stat().st_mode) == 0o644 for path in (
-            unit, keyboard_unit, color_recovery_unit, activation, policy, udev, desktop,
+            unit, keyboard_unit, color_recovery_unit, activation, policy, udev, backlight_rule, desktop,
             documentation, project_license, gousb_license, keymap,
             default_icc, srgb_icc,
             modules_load, modprobe, dkms / "dkms.conf", dkms / "Makefile",
@@ -115,6 +117,7 @@ def main() -> int:
             dkms / "mechrevo_daily_controls.h",
             dkms / "mechrevo_daily_performance.h",
             dkms / "mechrevo_hotkey_dispatch.h",
+            dkms / "mechrevo_kbd_backlight.h",
         ))
         assert project_license.read_bytes() == (LINUX.parent / "LICENSE").read_bytes()
         assert "Apache License" in gousb_license.read_text(encoding="utf-8")

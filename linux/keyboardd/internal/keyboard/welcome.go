@@ -11,8 +11,8 @@ import (
 	"github.com/mechrevo/control-center/keyboardd/usb"
 )
 
-// Values are the documented firmware levels. Pointers distinguish an omitted
-// field from a deliberate request for zero brightness.
+// Speed uses the OEM steps. Brightness is a raw HID value. Pointers
+// distinguish omitted fields from a deliberate request for zero brightness.
 type WelcomeParams struct {
 	Name       string   `json:"name"`
 	Speed      *int     `json:"speed"`
@@ -26,8 +26,11 @@ func (p WelcomeParams) encode() (usb.WelcomeEffect, error) {
 	direction, known := DirectionIDs[p.Direction]
 	if !ok || !known || p.Speed == nil || p.Brightness == nil ||
 		!slices.Contains([]int{10, 7, 5, 3, 1}, *p.Speed) ||
-		!slices.Contains([]int{0, 8, 22, 36, 50}, *p.Brightness) || len(p.Colors) > 7 {
+		len(p.Colors) > 7 {
 		return usb.WelcomeEffect{}, fmt.Errorf("invalid welcome effect, direction, level or slot count")
+	}
+	if err := usb.ValidateBrightness(*p.Brightness); err != nil {
+		return usb.WelcomeEffect{}, err
 	}
 	w := usb.WelcomeEffect{Effect: id, Speed: byte(*p.Speed), Brightness: byte(*p.Brightness), Direction: direction}
 	for _, color := range p.Colors {
@@ -61,8 +64,8 @@ func (c *Controller) welcomeEffect(params WelcomeParams, preview bool) (Status, 
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if preview && (c.idleSleeping || w.Brightness == 0) {
-		return Status{}, fmt.Errorf("welcome preview requires an awake keyboard and nonzero brightness")
+	if preview && c.idleSleeping {
+		return Status{}, fmt.Errorf("welcome preview requires an awake keyboard")
 	}
 	hw, err := c.hardwareLocked()
 	if err != nil {
@@ -91,9 +94,7 @@ func (c *Controller) welcomeEffect(params WelcomeParams, preview bool) (Status, 
 			return Status{}, fmt.Errorf("cannot restore current HID effect % x", expected)
 		}
 	case "custom":
-		if expected[2] > 50 && !snapshot.rippleHighConfirmed {
-			return Status{}, fmt.Errorf("reapply ripple brightness before using welcome effects")
-		}
+		// The snapshot contains the complete running ripple configuration.
 	default:
 		return Status{}, fmt.Errorf("select a daily keyboard effect before programming welcome")
 	}

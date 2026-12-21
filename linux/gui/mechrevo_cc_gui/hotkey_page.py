@@ -60,8 +60,8 @@ class NativeHotkeysGroup(Adw.PreferencesGroup):
             "当前内核未报告支持，请检查日用控制模块"
         )
         self.dispatch_active = {"1": True, "0": False}.get(raw)
-        self.dispatch.set_subtitle({"1": "控制中心分发：旋转键发送宏键，性能键切换档位",
-                                    "0": "固件处理快捷键消息"}.get(raw, "需要支持此开关的日用内核模块"))
+        self.dispatch.set_subtitle({"1": "旋转键发送宏键，性能键切换档位，Fn+F6/F7 使用灯光页的步进",
+                                    "0": "固件处理快捷键消息，键盘调光使用固件档位"}.get(raw, "需要支持此开关的日用内核模块"))
         self.dispatch_button.set_label("关闭接管" if raw == "1" else "启用接管")
         self.dispatch_button.set_sensitive(self.dispatch_active is not None and not self.dispatch_pending)
         return GLib.SOURCE_CONTINUE

@@ -7,8 +7,8 @@ import (
 )
 
 func TestWelcomeReportSequence(t *testing.T) {
-	w := WelcomeEffect{Effect: 3, Speed: 5, Brightness: 36, Direction: 1, Colors: [][3]byte{{0, 255, 0}, {1, 2, 3}}}
-	want := [][8]byte{{0x14, 0, 1, 0, 255, 0, 0, 1}, {0x14, 0, 2, 1, 2, 3, 0, 1}, {8, 3, 3, 5, 36, 1, 1, 1}, {0x1a, 0, 1, 4, 0, 0, 0, 1}}
+	w := WelcomeEffect{Effect: 3, Speed: 5, Brightness: 100, Direction: 1, Colors: [][3]byte{{0, 255, 0}, {1, 2, 3}}}
+	want := [][8]byte{{0x14, 0, 1, 0, 255, 0, 0, 1}, {0x14, 0, 2, 1, 2, 3, 0, 1}, {8, 3, 3, 5, 100, 1, 1, 1}, {0x1a, 0, 1, 4, 0, 0, 0, 1}}
 	for failAt := 0; failAt <= len(want); failAt++ {
 		var got [][8]byte
 		err := w.send(func(data []byte) error {

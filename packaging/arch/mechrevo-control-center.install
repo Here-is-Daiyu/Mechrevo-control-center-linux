@@ -11,6 +11,7 @@ post_install() {
   systemctl daemon-reload
   udevadm control --reload-rules
   udevadm trigger --subsystem-match=usb --attr-match=idVendor=048d || true
+  udevadm trigger --subsystem-match=misc --sysname-match=mechrevo-kbd-backlight || true
   /usr/libexec/mechrevo-control-center-suspend-fix default
   /usr/libexec/mechrevo-control-center-package-hotkeys configure
 
@@ -32,6 +33,7 @@ pre_upgrade() {
 post_upgrade() {
   systemctl daemon-reload
   udevadm control --reload-rules
+  udevadm trigger --subsystem-match=misc --sysname-match=mechrevo-kbd-backlight || true
   if [[ -e /run/mechrevo-control-center-package/system-service-was-active ]]; then
     systemctl start mechrevo-control-center.service
     rm -f /run/mechrevo-control-center-package/system-service-was-active

@@ -36,6 +36,9 @@ func (b *blockingController) SetFirmwareEffect(_ keyboard.FirmwareParams) (keybo
 func (b *blockingController) SetBrightness(_ int) (keyboard.Status, error) {
 	return keyboard.Status{}, nil
 }
+func (b *blockingController) SetBrightnessStep(_ int) (keyboard.Status, error) {
+	return keyboard.Status{}, nil
+}
 func (b *blockingController) SetCustomRipple(_ keyboard.CustomRippleParams) (keyboard.Status, error) {
 	return keyboard.Status{}, nil
 }
@@ -56,6 +59,10 @@ func (f *fakeController) SetFirmwareEffect(_ keyboard.FirmwareParams) (keyboard.
 }
 func (f *fakeController) SetBrightness(_ int) (keyboard.Status, error) {
 	f.writes++
+	return f.status, f.err
+}
+func (f *fakeController) SetBrightnessStep(step int) (keyboard.Status, error) {
+	f.status.BrightnessStep = step
 	return f.status, f.err
 }
 func (f *fakeController) SetCustomRipple(_ keyboard.CustomRippleParams) (keyboard.Status, error) {
@@ -81,6 +88,12 @@ func TestDispatchIsVersionedAndStrict(t *testing.T) {
 	})
 	if !valid.OK || valid.Result == nil || !valid.Result.Available {
 		t.Fatalf("valid response = %+v", valid)
+	}
+	step := server.Dispatch(Request{
+		SchemaVersion: 1, ID: "step", Method: "SetBrightnessStep", Params: json.RawMessage(`{"step":15}`),
+	})
+	if !step.OK || step.Result.BrightnessStep != 15 || controller.writes != 0 {
+		t.Fatalf("step-only response = %+v", step)
 	}
 	unknown := server.Dispatch(Request{
 		SchemaVersion: 1, ID: "bad-1", Method: "Apply", Params: json.RawMessage(`{}`),

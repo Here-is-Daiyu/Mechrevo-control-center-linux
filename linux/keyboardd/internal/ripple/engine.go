@@ -12,8 +12,6 @@ import (
 )
 
 const (
-	// The internal keyboard produced this exact level while streaming (Fn+F7).
-	HighBrightness       = 80
 	minimumFrameInterval = 50 * time.Millisecond
 	maximumFrameInterval = 80 * time.Millisecond
 )
@@ -41,16 +39,12 @@ func DefaultConfig() Config {
 	}
 }
 
-func ValidBrightness(level int) bool {
-	return (level >= 0 && level <= 50) || level == HighBrightness
-}
-
 func Validate(config Config) error {
 	if config.Speed <= 0 || config.Speed > 1 {
 		return fmt.Errorf("ripple speed must be greater than 0 and at most 1 second")
 	}
-	if !ValidBrightness(config.Brightness) {
-		return fmt.Errorf("ripple brightness must be between 0 and 50 or the high level %d", HighBrightness)
+	if err := usb.ValidateBrightness(config.Brightness); err != nil {
+		return err
 	}
 	if config.Decay != 0 && (config.Decay < 0.5 || config.Decay > 0.999) {
 		return fmt.Errorf("ripple decay must be between 0.5 and 0.999")
@@ -224,16 +218,6 @@ func frameInterval(config Config) time.Duration {
 }
 
 func (e *Engine) Start() error {
-	return e.start(false)
-}
-
-// StartPreservingUserMode reattaches frames only after an exact user-marker
-// read-back. It never writes mode or brightness, including observed Fn level80.
-func (e *Engine) StartPreservingUserMode() error {
-	return e.start(true)
-}
-
-func (e *Engine) start(preserveUserMode bool) error {
 	e.lifecycle.Lock()
 	defer e.lifecycle.Unlock()
 	if e.stopped {
@@ -243,17 +227,11 @@ func (e *Engine) start(preserveUserMode bool) error {
 		return fmt.Errorf("ripple engine start was already attempted")
 	}
 	e.startAttempted = true
-	if preserveUserMode {
-		if !ValidBrightness(e.config.Brightness) {
-			return fmt.Errorf("unrecognized existing user-mode brightness")
-		}
-	} else {
-		if err := Validate(e.config); err != nil {
-			return err
-		}
-		if err := e.hardware.EnableUserMode(byte(e.config.Brightness)); err != nil {
-			return fmt.Errorf("enable keyboard user mode: %w", err)
-		}
+	if err := Validate(e.config); err != nil {
+		return err
+	}
+	if err := e.hardware.EnableUserMode(byte(e.config.Brightness)); err != nil {
+		return fmt.Errorf("enable keyboard user mode: %w", err)
 	}
 	effect, err := e.hardware.GetEffect()
 	if err != nil {

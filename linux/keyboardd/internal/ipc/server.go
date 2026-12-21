@@ -25,6 +25,7 @@ type Controller interface {
 	Status() keyboard.Status
 	SetFirmwareEffect(keyboard.FirmwareParams) (keyboard.Status, error)
 	SetBrightness(int) (keyboard.Status, error)
+	SetBrightnessStep(int) (keyboard.Status, error)
 	SetCustomRipple(keyboard.CustomRippleParams) (keyboard.Status, error)
 	SetIdleTimer(int) (keyboard.Status, error)
 }
@@ -134,6 +135,13 @@ func (s *Server) Dispatch(request Request) Response {
 		}
 		if err = decodeStrict(request.Params, &params); err == nil {
 			status, err = s.controller.SetBrightness(params.Level)
+		}
+	case "SetBrightnessStep":
+		var params struct {
+			Step int `json:"step"`
+		}
+		if err = decodeStrict(request.Params, &params); err == nil {
+			status, err = s.controller.SetBrightnessStep(params.Step)
 		}
 	case "SetCustomRipple":
 		var params keyboard.CustomRippleParams

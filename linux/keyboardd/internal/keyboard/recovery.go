@@ -5,7 +5,6 @@ import (
 	"log"
 	"time"
 
-	"github.com/mechrevo/control-center/keyboardd/internal/ripple"
 	"github.com/mechrevo/control-center/keyboardd/usb"
 )
 
@@ -34,7 +33,7 @@ func (c *Controller) observeRendererEffectLocked(actual usb.Effect, now time.Tim
 		return
 	}
 	if rendererError == "" && actual[0] == 0x33 && actual[1] == 0 &&
-		ripple.ValidBrightness(int(actual[2])) && actual[3] == 0 && actual[4] == 0 && actual[5] == 0 &&
+		actual[2] <= usb.MaxBrightness && actual[3] == 0 && actual[4] == 0 && actual[5] == 0 &&
 		!(actual[2] == 0 && now.Before(c.recoveryPowerUntil)) {
 		config.Brightness = int(actual[2])
 		c.renderer.SetBrightness(config.Brightness)
@@ -93,7 +92,7 @@ func (c *Controller) activeSnapshotLocked() *runtimeSnapshot {
 	config := c.activeConfig
 	if config.Mode == "custom" && config.CustomRipple != nil {
 		params := *config.CustomRipple
-		return &runtimeSnapshot{mode: "custom", customRipple: &params, rippleHighConfirmed: config.rippleHighConfirmed}
+		return &runtimeSnapshot{mode: "custom", customRipple: &params}
 	}
 	if config.Mode == "firmware" && config.Firmware != nil {
 		params := *config.Firmware
@@ -124,6 +123,13 @@ func (c *Controller) recoverOnActivityLocked(now time.Time) error {
 	if c.hardware != nil && !c.hardware.IsConnected() {
 		c.markRecoveryLocked("usb-disconnected")
 	}
+	// USB access can arrive after the LED node at login. Seed the bridge on
+	// the next built-in activity without polling an absent keyboard on a timer.
+	if !c.recovery.Pending && c.backlight != nil && c.backlight.last < 0 &&
+		now.Sub(c.recoveryLastProbe) >= recoveryRetryInterval {
+		c.recoveryLastProbe = now
+		c.publishStatusLocked(c.statusLocked())
+	}
 	// Detect brightness keys even with no GUI polling. Bound HID reads to once
 	// per second on built-in activity, with no timer or external-input writes.
 	if !c.recovery.Pending && c.renderer != nil &&
@@ -135,6 +141,9 @@ func (c *Controller) recoverOnActivityLocked(now time.Time) error {
 			c.disconnectLocked()
 		} else {
 			c.observeRendererEffectLocked(actual, now)
+			if c.renderer != nil {
+				c.publishLevelLocked(int(actual[2]))
+			}
 		}
 	}
 	if !c.recovery.Pending && now.Before(c.recoveryPowerUntil) &&
@@ -180,12 +189,14 @@ func (c *Controller) recoverOnActivityLocked(now time.Time) error {
 		c.activeConfig = storedConfig{IdleTimeoutSeconds: c.idleTimeoutSeconds}
 		if decodeError == nil {
 			c.activeConfig.Mode, c.activeConfig.Firmware = "firmware", &params
+			c.publishLevelLocked(params.Brightness)
 		}
 		c.clearRecoveryLocked(false)
 		return nil
 	}
 	if snapshot.mode == "firmware" && actual == snapshot.activeEffect() {
 		c.clearRecoveryLocked(false)
+		c.publishLevelLocked(int(actual[2]))
 		return nil
 	}
 	if snapshot.mode == "firmware" && actual[0] == 0x33 {
@@ -194,7 +205,7 @@ func (c *Controller) recoverOnActivityLocked(now time.Time) error {
 		return nil
 	}
 	knownUserMarker := actual[0] == 0x33 && (actual[1] == 0 || actual[1] == 0xf0) &&
-		ripple.ValidBrightness(int(actual[2])) && actual[3] == 0 && actual[4] == 0 && actual[5] == 0
+		actual[2] <= usb.MaxBrightness && actual[3] == 0 && actual[4] == 0 && actual[5] == 0
 	if (actual[0] == 0 && actual != (usb.Effect{})) || (actual[0] == 0x33 && !knownUserMarker) {
 		c.stopRendererLocked()
 		return c.recoveryFailedLocked(fmt.Errorf("unrecognized recovery read-back: %v", actual))
@@ -208,8 +219,7 @@ func (c *Controller) recoverOnActivityLocked(now time.Time) error {
 	// while leaving the active 0x33 marker intact. During power settling retain
 	// the verified pre-edge brightness; outside that window adopt hardware keys.
 	// Explicit successful commands replace activeConfig, including an off target.
-	if snapshot.mode == "custom" && actual[0] == 0x33 && actual[1] == 0 &&
-		ripple.ValidBrightness(int(actual[2])) && actual[3] == 0 && actual[4] == 0 && actual[5] == 0 &&
+	if snapshot.mode == "custom" && knownUserMarker && actual[1] == 0 &&
 		!(actual[2] == 0 && now.Before(c.recoveryPowerUntil)) {
 		snapshot.customRipple.Brightness = int(actual[2])
 	}
@@ -229,5 +239,6 @@ func (c *Controller) recoverOnActivityLocked(now time.Time) error {
 		c.activeConfig.CustomRipple = snapshot.customRipple
 	}
 	c.clearRecoveryLocked(true)
+	c.publishLevelLocked(int(snapshot.activeEffect()[2]))
 	return nil
 }

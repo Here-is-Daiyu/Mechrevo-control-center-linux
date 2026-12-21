@@ -990,7 +990,7 @@ class ModelTests(unittest.TestCase):
                     },
                     "effect": {
                         "name": "wave", "id": 3, "speed": 4,
-                        "brightness": 25, "color": "blue", "color_id": 5,
+                        "brightness": payload["params"].get("level", 25), "color": "blue", "color_id": 5,
                         "direction": "left", "direction_id": 2,
                         "reactive": False, "save": False,
                     },
@@ -1028,7 +1028,10 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(status["idle_timer"]["input_monitoring"])
         self.assertEqual(status["idle_timer"]["input_scope"], "builtin-keyboard")
         self.assertEqual(status["idle_timer"]["off_readback"], "")
-        client.set_brightness(30)
+        for level in (-1, 101, True, 1.5):
+            with self.assertRaises(ValueError):
+                client.set_brightness(level)
+        self.assertEqual(client.set_brightness(100)["brightness"], 100)
         client.set_custom_ripple(
             speed=0.05,
             brightness=25,
@@ -1041,7 +1044,7 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(requests[0][0], "/run/user/1000/test.sock")
         self.assertEqual(requests[0][1]["method"], "Status")
         self.assertEqual(requests[1][1]["method"], "SetBrightness")
-        self.assertEqual(requests[1][1]["params"], {"level": 30})
+        self.assertEqual(requests[1][1]["params"], {"level": 100})
         self.assertEqual(requests[2][1]["method"], "SetCustomRipple")
         self.assertEqual(requests[2][1]["params"]["length"], 12)
         self.assertEqual(requests[3][1]["method"], "SetIdleTimer")

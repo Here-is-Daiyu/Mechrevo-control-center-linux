@@ -214,12 +214,19 @@ int main(void) {
     panel.bus_id="EDP1"; mcc_panel_notify(NULL, 0, &panel);
     assert(scans==4 && last_scan==0x86 && keys==4);
     assert(!writes && device.screen_flip_ready);
+    /* An unrelated EC operation and a changed last-key latch must not
+     * drop an AP-owned brightness request or emit a second desktop key. */
+    contended=true; pre_fn=0; data.integer.value=0xb2;
+    mcc_screen_flip_notify(&wmi,&data);
+    assert(scans==5 && last_scan==0xb2 && keys==4 && !writes);
+    contended=false;
     device.screen_flip_ready=false;
     mcc_panel_notify(NULL, 0, &panel);
-    assert(scans==4);
+    mcc_screen_flip_notify(&wmi,&data);
+    assert(scans==5);
     data.integer.value=0xa4; mcc_screen_flip_notify(&wmi,&data);
     data.integer.value=0xd0; mcc_screen_flip_notify(&wmi,&data);
     data.integer.value=0xb0; mcc_screen_flip_notify(&wmi,&data);
-    assert(keys==4 && perf_calls==1 && device.hotkey_trace.total==9);
+    assert(keys==4 && perf_calls==1 && device.hotkey_trace.total==10);
     return 0;
 }

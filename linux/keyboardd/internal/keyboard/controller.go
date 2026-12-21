@@ -15,6 +15,7 @@ import (
 )
 
 const SchemaVersion = 1
+const DefaultBrightnessStep = 20
 
 var (
 	EffectIDs = map[string]byte{
@@ -95,6 +96,8 @@ type EffectStatus struct {
 }
 
 type Status struct {
+	BrightnessStep          int                 `json:"brightness_step"`
+	SystemBacklight         bool                `json:"system_backlight"`
 	WelcomeSupported        bool                `json:"welcome_supported"`
 	WelcomePreviewSupported bool                `json:"welcome_preview_supported"`
 	WelcomeSent             bool                `json:"welcome_sent,omitempty"`
@@ -117,14 +120,12 @@ type Status struct {
 }
 
 type storedConfig struct {
+	BrightnessStep     int                 `json:"brightness_step,omitempty"`
 	SchemaVersion      int                 `json:"schema_version"`
 	Mode               string              `json:"mode,omitempty"`
 	Firmware           *FirmwareParams     `json:"firmware,omitempty"`
 	CustomRipple       *CustomRippleParams `json:"custom_ripple,omitempty"`
 	IdleTimeoutSeconds int                 `json:"idle_timeout_seconds"`
-	// Only a confirmed full ripple command (or its saved configuration) may
-	// authorize persisting or replaying the high level. Fn observations do not.
-	rippleHighConfirmed bool
 }
 
 type Controller struct {
@@ -138,6 +139,8 @@ type Controller struct {
 	layout               *keymap.Layout
 	renderer             *ripple.Engine
 	activeConfig         storedConfig
+	brightnessStep       int
+	backlight            *backlightSession
 	idleTimeoutSeconds   int
 	idleInputDeviceCount int
 	idleSleeping         bool
@@ -161,7 +164,7 @@ type Controller struct {
 }
 
 func NewController(opener Opener, configPath string) *Controller {
-	return &Controller{opener: opener, configPath: configPath}
+	return &Controller{opener: opener, configPath: configPath, brightnessStep: DefaultBrightnessStep}
 }
 
 func (c *Controller) ConfigureLayout(layout *keymap.Layout) {
@@ -285,7 +288,12 @@ func unavailableStatus(reason string) Status {
 }
 
 func (c *Controller) statusLocked() (result Status) {
-	defer func() { result.Recovery = c.recovery; result.ModeEffect = c.modeEffect }()
+	defer func() {
+		result.Recovery = c.recovery
+		result.ModeEffect = c.modeEffect
+		result.BrightnessStep = c.brightnessStep
+		result.SystemBacklight = result.Connected && c.backlight != nil && c.backlight.last >= 0
+	}()
 	hardware, err := c.hardwareLocked()
 	if err != nil {
 		c.lastError = err.Error()
@@ -298,7 +306,7 @@ func (c *Controller) statusLocked() (result Status) {
 		result.WelcomePreviewSupported = result.WelcomeSupported && !c.idleSleeping &&
 			(result.Mode == "firmware" || result.Mode == "custom") &&
 			result.Effect != nil && result.Effect.Brightness > 0 &&
-			(result.Effect.Brightness <= 50 || (result.Mode == "custom" && c.activeConfig.rippleHighConfirmed))
+			result.Effect.Brightness <= usb.MaxBrightness
 	}()
 	effect, err := hardware.GetEffect()
 	if err != nil {
@@ -367,7 +375,9 @@ func (c *Controller) statusLocked() (result Status) {
 func (c *Controller) Status() Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.statusLocked()
+	status := c.statusLocked()
+	c.publishStatusLocked(status)
+	return status
 }
 
 func (c *Controller) commandStatusLocked() (Status, error) {
@@ -457,6 +467,7 @@ func (c *Controller) completeCommandLocked(
 		}
 	}
 	c.armIdleTimerLocked()
+	c.publishStatusLocked(status)
 	return status
 }
 
@@ -468,8 +479,8 @@ func validateFirmware(params FirmwareParams) (string, byte, byte, byte, error) {
 	if params.Speed < 0 || params.Speed > 10 {
 		return "", 0, 0, 0, fmt.Errorf("speed must be between 0 and 10")
 	}
-	if params.Brightness < 0 || params.Brightness > 50 {
-		return "", 0, 0, 0, fmt.Errorf("brightness must be between 0 and 50")
+	if err := usb.ValidateBrightness(params.Brightness); err != nil {
+		return "", 0, 0, 0, err
 	}
 	color, ok := ColorIDs[params.Color]
 	if !ok {
@@ -557,11 +568,26 @@ func (c *Controller) setFirmwareEffectLocked(
 }
 
 func (c *Controller) SetBrightness(level int) (Status, error) {
-	if level < 0 || level > 50 {
-		return Status{}, fmt.Errorf("brightness must be between 0 and 50")
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.setBrightnessLocked(level, 0)
+}
+
+// Only the dedicated AP-owned scan events call this. Resolve the next stop
+// from the actual HID snapshot under the same lock as the write.
+func (c *Controller) StepBrightness(direction int) (Status, error) {
+	if direction != -1 && direction != 1 {
+		return Status{}, fmt.Errorf("invalid brightness direction")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.setBrightnessLocked(0, direction)
+}
+
+func (c *Controller) setBrightnessLocked(level, direction int) (Status, error) {
+	if err := usb.ValidateBrightness(level); err != nil {
+		return Status{}, err
+	}
 	if err := c.beginUserCommandLocked(); err != nil {
 		return Status{}, err
 	}
@@ -577,6 +603,26 @@ func (c *Controller) SetBrightness(level int) (Status, error) {
 		return Status{}, fmt.Errorf("software user mode has no renderer; reapply a full keyboard effect before changing brightness")
 	}
 	before := snapshot.activeEffect()
+	if direction != 0 {
+		current, step := int(before[2]), c.brightnessStep
+		if err := usb.ValidateBrightness(current); err != nil {
+			c.armIdleTimerLocked()
+			return Status{}, err
+		}
+		if direction > 0 {
+			level = min(usb.MaxBrightness, (current/step+1)*step)
+		} else {
+			level = max(0, (current-1)/step*step)
+		}
+		if level == current {
+			c.armIdleTimerLocked()
+			status, err := c.verifiedCommandStatusLocked(before, snapshot.mode)
+			if err == nil {
+				c.publishStatusLocked(status)
+			}
+			return status, err
+		}
+	}
 	if err := hardware.SetBrightness(byte(level)); err != nil {
 		return Status{}, c.rollbackCommandLocked(
 			snapshot, fmt.Errorf("HID SetBrightness failed: %w", err),
@@ -670,8 +716,7 @@ func (c *Controller) setCustomRippleLocked(
 	}
 	stored := storedConfig{
 		SchemaVersion: SchemaVersion, Mode: "custom", CustomRipple: &config,
-		IdleTimeoutSeconds:  c.idleTimeoutSeconds,
-		rippleHighConfirmed: config.Brightness == ripple.HighBrightness,
+		IdleTimeoutSeconds: c.idleTimeoutSeconds,
 	}
 	return c.completeCommandLocked(
 		status, stored, "custom ripple", persistConfig,
@@ -683,11 +728,8 @@ func (c *Controller) PressPhysicalKey(name string) {
 }
 
 func (c *Controller) saveLocked(config storedConfig) error {
-	// A hardware observation alone must never authorize a startup write at 80.
+	config.BrightnessStep = c.brightnessStep
 	if config.Mode == "custom" && config.CustomRipple != nil {
-		if config.CustomRipple.Brightness == ripple.HighBrightness && !config.rippleHighConfirmed {
-			return fmt.Errorf("apply high ripple brightness explicitly before saving it")
-		}
 		if err := ripple.Validate(*config.CustomRipple); err != nil {
 			return fmt.Errorf("runtime brightness cannot be persisted: %w", err)
 		}
@@ -732,6 +774,38 @@ func (c *Controller) saveLocked(config storedConfig) error {
 	return os.Rename(temporaryName, c.configPath)
 }
 
+// Keep the preference independent of transient effects, idle and recovery.
+// Editing only the step must never snapshot or rewrite the current RGB mode.
+func (c *Controller) SetBrightnessStep(step int) (Status, error) {
+	if step < 1 || step > usb.MaxBrightness {
+		return Status{}, fmt.Errorf("brightness step must be between 1 and %d", usb.MaxBrightness)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return Status{}, fmt.Errorf("keyboard controller is closed")
+	}
+	config := storedConfig{SchemaVersion: SchemaVersion, Mode: "preferences"}
+	if c.configPath != "" {
+		body, err := os.ReadFile(c.configPath)
+		if err == nil {
+			config = storedConfig{}
+			if err := json.Unmarshal(body, &config); err != nil || config.SchemaVersion != SchemaVersion {
+				return Status{}, fmt.Errorf("cannot update unsupported keyboard config")
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Status{}, err
+		}
+	}
+	previous := c.brightnessStep
+	c.brightnessStep = step
+	if err := c.saveLocked(config); err != nil {
+		c.brightnessStep = previous
+		return Status{}, fmt.Errorf("persist brightness step: %w", err)
+	}
+	return c.statusLocked(), nil
+}
+
 func (c *Controller) Restore() error {
 	if c.configPath == "" {
 		return nil
@@ -753,12 +827,19 @@ func (c *Controller) Restore() error {
 	if !validIdleTimeout(config.IdleTimeoutSeconds) {
 		return fmt.Errorf("unsupported idle timeout %d seconds", config.IdleTimeoutSeconds)
 	}
+	if config.BrightnessStep == 0 {
+		config.BrightnessStep = DefaultBrightnessStep
+	} else if config.BrightnessStep < 1 || config.BrightnessStep > usb.MaxBrightness {
+		return fmt.Errorf("unsupported brightness step %d", config.BrightnessStep)
+	}
 	var firmwareParams FirmwareParams
 	var firmwareEffectID byte
 	var firmwareColorID byte
 	var firmwareDirectionID byte
 	var customParams CustomRippleParams
 	switch config.Mode {
+	case "preferences":
+		// No effect has been saved yet.
 	case "", "firmware":
 		if config.Firmware == nil {
 			return fmt.Errorf("firmware config is missing")
@@ -792,6 +873,10 @@ func (c *Controller) Restore() error {
 	}
 	if c.idleSleeping {
 		return fmt.Errorf("cannot restore keyboard config while idle sleep is active")
+	}
+	c.brightnessStep = config.BrightnessStep
+	if config.Mode == "preferences" {
+		return nil
 	}
 	previousConfig := c.activeConfig
 	previousTimeout := c.idleTimeoutSeconds

@@ -69,9 +69,16 @@ class FirmwareTests(unittest.TestCase):
 
             actual = read()
             self.assertTrue(actual["enabled"])
+            self.assertTrue(actual["uses_oem_brightness_steps"])
             self.assertEqual((actual["name"], actual["speed"], actual["brightness"],
                               actual["direction"], actual["battery_brightness"]),
                              ("gaming", 5, 50, "none", 0))
+            raw[4 + 27], raw[4 + 30] = 100, 79
+            actual = read()
+            self.assertEqual((actual["brightness"], actual["battery_brightness"]), (100, 79))
+            self.assertFalse(actual["uses_oem_brightness_steps"])
+            raw[4 + 27] = 101
+            self.assertEqual(read()["state"], "unknown")
             raw[4 + 15:4 + 31] = bytes.fromhex("1a15000000000000 0803030524080216")
             actual = read()
             self.assertFalse(actual["enabled"])

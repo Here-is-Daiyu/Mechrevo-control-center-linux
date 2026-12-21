@@ -1,0 +1,3 @@
+# 99-systemd.rules restores keyboard LEDs before login. This one only accepts
+# writes after keyboardd restores the user's RGB state. Leave other LEDs alone.
+SUBSYSTEM=="leds", KERNEL=="mechrevo::kbd_backlight", ENV{SYSTEMD_WANTS}=="systemd-backlight@leds:mechrevo::kbd_backlight.service", ENV{SYSTEMD_WANTS}=""

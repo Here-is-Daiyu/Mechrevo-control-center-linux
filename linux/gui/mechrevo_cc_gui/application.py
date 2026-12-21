@@ -12,14 +12,14 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from .dbus_adapter import DbusReadonlyAdapter
-from .keyboard_light import RIPPLE_HIGH_BRIGHTNESS, KeyboardLightClient, KeyboardLightError, keyboard_ready
+from .keyboard_light import MAX_BRIGHTNESS, KeyboardLightClient, KeyboardLightError, keyboard_ready, valid_brightness
 from .input_sync import InputStateSync
 from .touchpad import TouchpadControl, MODES as TOUCHPAD_MODES
 from .session_controls import SessionRadios
 from .session_page import SessionControlsGroup
 from .hotkey_lifecycle import ManagedHotkeys
 from .hotkey_page import NativeHotkeysGroup
-from mechrevo_cc.firmware import WELCOME_BRIGHTNESS, WELCOME_SPEEDS
+from mechrevo_cc.firmware import WELCOME_SPEEDS
 from mechrevo_cc.ui_preferences import MODE_STYLES, UiPreferences
 from .preview_client import PreviewClient
 from .daily_client import DailyClient
@@ -74,6 +74,8 @@ KEYBOARD_STATUS_ROWS = (
     ("device", "键盘设备"),
     ("mode", "当前控制模式"),
     ("effect", "当前灯效"),
+    ("brightness", "亮度回读"),
+    ("backlight", "系统键盘背光"),
     ("firmware", "固件版本"),
     ("authority", "状态来源"),
     ("idle", "灯光休眠"),
@@ -625,6 +627,8 @@ class LightingPage(Adw.PreferencesPage):
         self._command_lifecycle = AsyncCommandLifecycle()
         self._firmware_initialized = False
         self._ripple_initialized = False
+        self._observed_brightness: dict[str, int] = {}
+        self._saved_step: int | None = None
 
         self._status_group = Adw.PreferencesGroup(title="键盘灯状态")
         self._status_values: dict[str, Gtk.Label] = {}
@@ -647,7 +651,7 @@ class LightingPage(Adw.PreferencesPage):
         self._color = _dropdown(FIRMWARE_COLORS, selected=5)
         self._direction = _dropdown(FIRMWARE_DIRECTIONS, selected=2)
         self._firmware_speed = _scale(0, 10, 1, 4)
-        self._firmware_brightness = _scale(0, 50, 1, 25)
+        self._firmware_brightness = _scale(0, MAX_BRIGHTNESS, 1, 25)
         self._reactive = Gtk.Switch(valign=Gtk.Align.CENTER)
         self._firmware_apply = _command_button("应用固件灯效", "object-select-symbolic")
         self._firmware_apply.set_name("firmware-effect-button")
@@ -661,6 +665,18 @@ class LightingPage(Adw.PreferencesPage):
         self._add_control_row(self._firmware_options, "按键响应", self._reactive)
         self._add_control_row(self._firmware_group, "固件设置", self._firmware_apply)
         self._firmware_apply.connect("clicked", self._on_firmware_apply)
+
+        self._step_row = Adw.ActionRow(title="Fn 亮度步进", use_markup=False)
+        self._step_row.set_tooltip_text("在「设备与快捷键」启用「接管 EC 快捷键消息」后，步进对固件灯效和按键涟漪都有效。")
+        self._brightness_step = Gtk.SpinButton.new_with_range(1, MAX_BRIGHTNESS, 1)
+        self._brightness_step.set_valign(Gtk.Align.CENTER)
+        self._brightness_step.set_value(20)
+        self._brightness_step.set_numeric(True)
+        self._save_step = _command_button("保存步进", "object-select-symbolic")
+        self._save_step.connect("clicked", self._on_step_apply)
+        self._step_row.add_suffix(self._brightness_step)
+        self._step_row.add_suffix(self._save_step)
+        self._firmware_group.add(self._step_row)
 
         self._mode_effect_switch = Gtk.Switch(valign=Gtk.Align.CENTER,
             active=bool(preferences and preferences.values.get("mode_effects")),
@@ -685,15 +701,8 @@ class LightingPage(Adw.PreferencesPage):
         self._ripple_state.add_suffix(self._ripple_state_value)
         self._ripple_group.add(self._ripple_state)
         self._ripple_speed = _scale(50, 80, 1, 50)
-        self._ripple_brightness = _scale(0, 50, 1, 25)
-        self._ripple_high = Gtk.ToggleButton(label=f"高亮 {RIPPLE_HIGH_BRIGHTNESS}", valign=Gtk.Align.CENTER)
-        self._ripple_high.set_name("ripple-high-brightness")
-        self._ripple_high.connect("toggled", lambda button: self._ripple_brightness.set_sensitive(
-            button.get_sensitive() and not button.get_active()))
-        brightness_controls = Gtk.Box(spacing=8)
-        brightness_controls.append(self._ripple_brightness)
-        brightness_controls.append(self._ripple_high)
-        self._add_control_row(self._ripple_group, "亮度", brightness_controls, "普通档 0–50，或使用 Fn 的最高亮度档。")
+        self._ripple_brightness = _scale(0, MAX_BRIGHTNESS, 1, 25)
+        self._add_control_row(self._ripple_group, "亮度", self._ripple_brightness)
         ripple_options = Adw.ExpanderRow(title="涟漪配色与速度")
         self._ripple_group.add(ripple_options)
         self._add_control_row(ripple_options, "帧间隔", self._ripple_speed, "50–80 毫秒")
@@ -759,7 +768,7 @@ class LightingPage(Adw.PreferencesPage):
         options = Adw.ExpanderRow(title="动画与配色")
         group.add(options)
         self._welcome_speed = _dropdown(tuple((str(n), str(n)) for n in range(1, 6)), selected=2)
-        self._welcome_brightness = _dropdown(tuple((str(n), str(n)) for n in WELCOME_BRIGHTNESS), selected=3)
+        self._welcome_brightness = _scale(0, MAX_BRIGHTNESS, 1, 36)
         self._welcome_direction = _dropdown(FIRMWARE_DIRECTIONS, selected=1)
         self._add_control_row(options, "速度档位", self._welcome_speed)
         self._add_control_row(options, "亮度", self._welcome_brightness)
@@ -789,7 +798,6 @@ class LightingPage(Adw.PreferencesPage):
         self._show_welcome_history()
         self._welcome_preview = _command_button("试播 3 秒", "media-playback-start-symbolic")
         self._welcome_preview.connect("clicked", self._on_welcome_preview)
-        self._welcome_brightness.connect("notify::selected", lambda *_: self._update_preview_button())
         apply = _command_button("HID 试写", "document-save-symbolic")
         apply.connect("clicked", self._on_welcome_apply)
         self._welcome_row = Adw.ActionRow(title="欢迎灯效操作")
@@ -803,7 +811,7 @@ class LightingPage(Adw.PreferencesPage):
         names = {value: label for label, value in self._welcome_effects}
         directions = {value: label for label, value in FIRMWARE_DIRECTIONS}
         if (not plan or plan.get("name") not in names or plan.get("direction") not in directions
-                or plan.get("speed") not in WELCOME_SPEEDS or plan.get("brightness") not in WELCOME_BRIGHTNESS):
+                or plan.get("speed") not in WELCOME_SPEEDS or not valid_brightness(plan.get("brightness"))):
             return ""
         return (f'{names[plan["name"]]} · 速度 {WELCOME_SPEEDS.index(plan["speed"]) + 1} 档 · '
                 f'亮度 {plan["brightness"]} · {directions[plan["direction"]]}')
@@ -818,6 +826,8 @@ class LightingPage(Adw.PreferencesPage):
         if description:
             power = "已启用" if plan.get("enabled") else "已关闭"
             text = f'{power} · {description} · 电池亮度 {plan.get("battery_brightness")}'
+            if plan.get("uses_oem_brightness_steps") is False:
+                text += " · 含原厂预设以外的亮度值"
         else:
             text = {
                 "empty": "效果记录为空",
@@ -846,7 +856,7 @@ class LightingPage(Adw.PreferencesPage):
         _set_dropdown_value(self._welcome_effect, self._welcome_effects, plan["name"])
         _set_dropdown_value(self._welcome_direction, FIRMWARE_DIRECTIONS, plan["direction"])
         self._welcome_speed.set_selected(WELCOME_SPEEDS.index(plan["speed"]))
-        self._welcome_brightness.set_selected(WELCOME_BRIGHTNESS.index(plan["brightness"]))
+        self._welcome_brightness.set_value(plan["brightness"])
         colors = plan.get("colors", [])
         self._welcome_slots.set_selected(len(colors))
         for button, color in zip(self._welcome_colors, colors, strict=False):
@@ -855,17 +865,11 @@ class LightingPage(Adw.PreferencesPage):
             "已载入 EFI 参数，配色沿用键盘现值，尚未发送。" if from_efi else "已载入本地记录，尚未发送。"
         )
 
-    def _update_preview_button(self, status=None) -> None:
-        status = status or self._keyboard_status()
-        self._welcome_preview.set_sensitive(
-            status.get("welcome_preview_supported") is True and self._welcome_brightness.get_selected() != 0
-        )
-
     def _welcome_params(self) -> dict[str, object]:
         return {
             "name": _dropdown_value(self._welcome_effect, self._welcome_effects),
             "speed": WELCOME_SPEEDS[self._welcome_speed.get_selected()],
-            "brightness": WELCOME_BRIGHTNESS[self._welcome_brightness.get_selected()],
+            "brightness": int(round(self._welcome_brightness.get_value())),
             "direction": _dropdown_value(self._welcome_direction, FIRMWARE_DIRECTIONS),
         }
 
@@ -902,6 +906,21 @@ class LightingPage(Adw.PreferencesPage):
         sleeping = bool(idle.get("sleeping"))
         self._status_values["service"].set_label("在线" if available else "未连接")
         self._status_values["device"].set_label("已连接" if connected else "不可用")
+        backlight = "mechrevo::kbd_backlight" if status.get("system_backlight") else "未接入"
+        self._status_values["backlight"].set_label(backlight)
+        self._status_values["backlight"].set_tooltip_text(backlight)
+        step = status.get("brightness_step")
+        if step != self._saved_step or not step:
+            self._saved_step = step
+            if step:
+                self._brightness_step.set_value(step)
+            self._step_row.set_subtitle(
+                f"Fn+F6 减亮，Fn+F7 加亮 · 当前步进 {step}"
+                if step else "等待支持步进设置的键盘服务"
+            )
+        self._step_row.set_sensitive(bool(
+            step and available and self._keyboard_control and self._command_lifecycle.can_begin
+        ))
         self._status_values["mode"].set_label(
             ("休眠（等待内置键盘唤醒）" if builtin_input else "休眠（输入来源待更新）")
             if sleeping
@@ -957,8 +976,8 @@ class LightingPage(Adw.PreferencesPage):
             _set_dropdown_value(self._direction, FIRMWARE_DIRECTIONS, status.get("direction"))
             if isinstance(status.get("speed"), int):
                 self._firmware_speed.set_value(int(status["speed"]))
-            if isinstance(status.get("brightness"), int):
-                self._firmware_brightness.set_value(int(status["brightness"]))
+            if valid_brightness(status.get("brightness")):
+                self._firmware_brightness.set_value(status["brightness"])
             self._reactive.set_active(bool(status.get("reactive")))
             self._firmware_initialized = True
 
@@ -970,10 +989,8 @@ class LightingPage(Adw.PreferencesPage):
             if isinstance(speed, (int, float)) and not isinstance(speed, bool):
                 self._ripple_speed.set_value(max(50, min(80, float(speed) * 1000)))
             brightness = custom.get("brightness")
-            if isinstance(brightness, int):
-                self._ripple_high.set_active(brightness == RIPPLE_HIGH_BRIGHTNESS)
-                if 0 <= brightness <= 50:
-                    self._ripple_brightness.set_value(brightness)
+            if valid_brightness(brightness):
+                self._ripple_brightness.set_value(brightness)
             colors = custom.get("colors")
             if isinstance(colors, list) and colors:
                 for control, rgb in zip(self._ripple_colors, colors, strict=False):
@@ -982,6 +999,16 @@ class LightingPage(Adw.PreferencesPage):
             self._ripple_initialized = True
 
         current_brightness = status.get("brightness")
+        if not transient and mode in ("firmware", "custom") and valid_brightness(current_brightness):
+            # Follow Fn and system changes without discarding unsaved slider edits.
+            slider = self._ripple_brightness if mode == "custom" else self._firmware_brightness
+            if slider.get_value() == self._observed_brightness.get(mode):
+                slider.set_value(current_brightness)
+            self._observed_brightness[mode] = current_brightness
+        self._status_values["brightness"].set_label(
+            "已熄灭" if sleeping else f"{current_brightness}/{MAX_BRIGHTNESS}"
+            if valid_brightness(current_brightness) else "暂无数据"
+        )
         ripple_state = "未启用"
         if mode == "custom" and connected:
             ripple_state = f"运行中 · {current_brightness}" if isinstance(current_brightness, int) else "运行中"
@@ -996,7 +1023,7 @@ class LightingPage(Adw.PreferencesPage):
         self._show_welcome_efi()
         self._welcome_controls.set_sensitive(ready and status.get("welcome_supported") is True)
         self._welcome_row.set_sensitive(mode in ("firmware", "custom"))
-        self._update_preview_button(status)
+        self._welcome_preview.set_sensitive(status.get("welcome_preview_supported") is True)
         terminal_error = self._command_lifecycle.terminal_error
         if terminal_error:
             self._command_row.set_subtitle(f"失败：{reason_text(terminal_error)}")
@@ -1005,12 +1032,15 @@ class LightingPage(Adw.PreferencesPage):
         for control in (
             self._effect, self._color, self._direction,
             self._firmware_speed, self._firmware_brightness, self._reactive,
-            self._firmware_apply, self._ripple_speed, self._ripple_high,
+            self._firmware_apply, self._ripple_speed, self._ripple_brightness,
             self._ripple_apply,
             *self._ripple_colors,
         ):
             control.set_sensitive(ready)
-        self._ripple_brightness.set_sensitive(ready and not self._ripple_high.get_active())
+
+    def _on_step_apply(self, _button: Gtk.Button) -> None:
+        self._brightness_step.update()
+        self._submit("brightness-step", {"step": self._brightness_step.get_value_as_int()})
 
     def _on_firmware_apply(self, _button: Gtk.Button) -> None:
         self._submit("firmware", {
@@ -1056,13 +1086,13 @@ class LightingPage(Adw.PreferencesPage):
             ])
         self._submit("ripple", {
             "speed": self._ripple_speed.get_value() / 1000,
-            "brightness": RIPPLE_HIGH_BRIGHTNESS if self._ripple_high.get_active() else
-            int(round(self._ripple_brightness.get_value())),
+            "brightness": int(round(self._ripple_brightness.get_value())),
             "color": colors[0], "colors": colors,
         })
 
     def _submit(self, operation: str, argument: Mapping[str, object]) -> None:
-        if not self._keyboard_ready():
+        step_only = operation == "brightness-step"
+        if not step_only and not self._keyboard_ready():
             return
         client = self._keyboard_control
         if client is None:
@@ -1074,7 +1104,7 @@ class LightingPage(Adw.PreferencesPage):
             self._welcome_row.set_subtitle("正在发送欢迎指令并恢复日常灯效…")
         elif operation == "welcome-preview":
             self._welcome_row.set_subtitle("准备试播，保留当前色槽…")
-        self._command_row.set_subtitle("正在执行并等待 HID 回读")
+        self._command_row.set_subtitle("正在保存步进…" if step_only else "正在执行并等待 HID 回读")
         self._update()
 
         def worker() -> None:
@@ -1084,7 +1114,9 @@ class LightingPage(Adw.PreferencesPage):
             outcome_unknown = False
             status: Mapping[str, object] | None = None
             try:
-                if operation == "firmware":
+                if step_only:
+                    status = client.set_brightness_step(argument["step"])
+                elif operation == "firmware":
                     status = client.set_firmware_effect(  # type: ignore[arg-type]
                         **argument
                     )
@@ -1126,7 +1158,7 @@ class LightingPage(Adw.PreferencesPage):
             status: Mapping[str, object] | None,
             outcome_unknown: bool,
         ) -> bool:
-            if error and outcome_unknown:
+            if error and outcome_unknown and not step_only:
                 terminal_reason = (
                     f"命令终态无法确认：{error}；"
                     "为避免重复写入，本次会话已停用键盘灯命令"
@@ -1148,7 +1180,13 @@ class LightingPage(Adw.PreferencesPage):
                     if command_warning
                     else "已写入，并通过 HID 回读确认"
                 )
-            if operation == "welcome" and not error:
+            if step_only:
+                if not error:
+                    terminal_text = f"Fn 亮度步进已保存为 {argument['step']}"
+                    self._saved_step = None
+                else:
+                    self._step_row.set_subtitle(terminal_text)
+            elif operation == "welcome" and not error:
                 terminal_text = "欢迎指令已发送，日常参数已回读。开机效果待冷启动确认。"
                 if argument["colors"]:
                     terminal_text += "请核对日常配色。"
@@ -1164,7 +1202,8 @@ class LightingPage(Adw.PreferencesPage):
                 self._welcome_row.set_subtitle(terminal_text)
             self._command_row.set_subtitle(terminal_text)
             if not error:
-                if operation not in ("welcome", "welcome-preview"):
+                reset_effect = operation in ("firmware", "ripple")
+                if reset_effect:
                     self._firmware_initialized = False
                     self._ripple_initialized = False
                 if status is not None:
@@ -1172,7 +1211,7 @@ class LightingPage(Adw.PreferencesPage):
                     # read-back. Publish it into the model so an older global
                     # Status collection cannot overwrite the successful click.
                     self._model.publish_keyboard_status(status)
-                    self._update(status, force_controls=operation not in ("welcome", "welcome-preview"))
+                    self._update(status, force_controls=reset_effect)
             else:
                 self._update()
             self._model.refresh_async(GLib.idle_add, queue_if_busy=True)

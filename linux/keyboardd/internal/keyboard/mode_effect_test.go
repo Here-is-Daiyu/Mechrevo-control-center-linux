@@ -34,9 +34,10 @@ func finishMode(t *testing.T, c *Controller) {
 
 func TestModeEffectTimerRestoresFirmwareWithoutSaving(t *testing.T) {
 	c, h := modeController(t)
+	h.effect[2] = 100
 	want := h.effect
 	status, err := c.PlayModeEffect("balanced")
-	if err != nil || !status.ModeEffect.Active || h.effect != (usb.Effect{0x33, 0, 25, 0, 0, 0}) {
+	if err != nil || !status.ModeEffect.Active || h.effect != (usb.Effect{0x33, 0, 100, 0, 0, 0}) {
 		t.Fatalf("start: %+v, %v", status, err)
 	}
 	deadline := time.Now().Add(3 * time.Second)

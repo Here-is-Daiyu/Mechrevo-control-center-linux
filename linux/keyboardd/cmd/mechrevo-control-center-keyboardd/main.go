@@ -99,6 +99,7 @@ func run() (runError error) {
 	}
 
 	inputContext, cancelInput := context.WithCancel(context.Background())
+	backlightDone := controller.StartBacklight(inputContext)
 	powerDone := power.Start(inputContext, controller.ObservePowerTransition)
 	inputDone := make(chan struct{})
 	if *noInput {
@@ -116,6 +117,14 @@ func run() (runError error) {
 					return
 				case activity := <-activities:
 					controller.ObserveActivity(activity.PhysicalKey)
+					if activity.BrightnessDirection != 0 {
+						status, err := controller.StepBrightness(activity.BrightnessDirection)
+						if err != nil {
+							log.Printf("Fn keyboard brightness: %v", err)
+						} else if status.LastError != "" {
+							log.Printf("Fn keyboard brightness: %s", status.LastError)
+						}
+					}
 				case status := <-monitorStatuses:
 					controller.SetInputMonitoring(status.DeviceCount)
 				}
@@ -124,6 +133,7 @@ func run() (runError error) {
 	}
 	defer func() {
 		cancelInput()
+		<-backlightDone
 		<-powerDone
 		<-inputDone
 		controller.SetInputMonitoring(0)

@@ -31,6 +31,9 @@ func (d *Device) SupportsWelcome() bool {
 // byte 7). Neither transfer completion nor a daily 0x88 proves persistence.
 // gousb transfers the eight payload bytes without the Windows report ID.
 func (w WelcomeEffect) send(write func([]byte) error) error {
+	if err := ValidateBrightness(int(w.Brightness)); err != nil {
+		return err
+	}
 	if len(w.Colors) > 7 {
 		return fmt.Errorf("at most seven welcome slots are supported")
 	}

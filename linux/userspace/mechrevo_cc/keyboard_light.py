@@ -19,7 +19,7 @@ AUTHORITATIVE_READBACK_STATES = frozenset({
 })
 DEFAULT_TIMEOUT_SECONDS = 0.5
 MAX_RESPONSE_BYTES = 64 * 1024
-RIPPLE_HIGH_BRIGHTNESS = 80
+MAX_BRIGHTNESS = 100
 IDLE_TIMEOUT_SECONDS = (
     10, 15, 20, 30, 45, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 10800, 0,
 )
@@ -139,6 +139,10 @@ def _integer(value: Any, minimum: int, maximum: int) -> int | None:
     return value if minimum <= value <= maximum else None
 
 
+def valid_brightness(value: object) -> bool:
+    return _integer(value, 0, MAX_BRIGHTNESS) is not None
+
+
 def _normalize(
     data: Mapping[str, Any],
     endpoint: str,
@@ -166,10 +170,7 @@ def _normalize(
     mode = str(data.get("mode") or "unknown")
     effect_id = _integer(effect.get("id"), 0, 255)
     raw_brightness = _integer(effect.get("brightness"), 0, 255)
-    brightness = _integer(effect.get("brightness"), 0, 50)
-    if (mode == "custom" and readback and authority == "software-ripple+hid-user-mode-0x88"
-            and effect_id == 0x33 and raw_brightness == RIPPLE_HIGH_BRIGHTNESS):
-        brightness = RIPPLE_HIGH_BRIGHTNESS
+    brightness = raw_brightness if valid_brightness(raw_brightness) else None
     writable = bool(
         daemon_available and connected and readback and data.get("writable") is True
     )
@@ -204,6 +205,8 @@ def _normalize(
         "effect_id": effect_id,
         "speed": _integer(effect.get("speed"), 0, 10),
         "brightness": brightness,
+        "brightness_step": _integer(data.get("brightness_step"), 1, MAX_BRIGHTNESS),
+        "system_backlight": data.get("system_backlight") is True,
         "brightness_raw": raw_brightness,
         "color": str(effect.get("color") or "unknown"),
         "color_id": _integer(effect.get("color_id"), 0, 255),
@@ -296,6 +299,10 @@ class KeyboardLightClient:
         self._transport = transport
 
     def _call(self, method: str, params: Mapping[str, Any]) -> Mapping[str, Any]:
+        if method == "SetBrightness" or "brightness" in params:
+            level = params.get("level" if method == "SetBrightness" else "brightness")
+            if not valid_brightness(level):
+                raise ValueError(f"brightness must be an integer from 0 to {MAX_BRIGHTNESS}")
         request_id = uuid.uuid4().hex
         command_request = method != "Status"
         encoded = json.dumps(
@@ -382,13 +389,19 @@ class KeyboardLightClient:
             return _unavailable(self.endpoint, f"keyboard daemon unavailable: {error}")
 
     def set_brightness(self, level: int) -> Mapping[str, Any]:
-        if isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= 50:
-            raise ValueError("brightness must be an integer from 0 to 50")
         return _normalize(
             self._call("SetBrightness", {"level": level}),
             self.endpoint,
             require_command_confirmation=True,
         )
+
+    def set_brightness_step(self, step: int) -> Mapping[str, Any]:
+        if _integer(step, 1, MAX_BRIGHTNESS) is None:
+            raise ValueError(f"brightness step must be an integer from 1 to {MAX_BRIGHTNESS}")
+        status = _normalize(self._call("SetBrightnessStep", {"step": step}), self.endpoint)
+        if status["brightness_step"] != step:
+            raise KeyboardLightError("unconfirmed-command", "键盘服务未确认 Fn 亮度步进")
+        return status
 
     def set_firmware_effect(
         self,
@@ -509,8 +522,7 @@ def keyboard_light_rows(payload: Mapping[str, Any]) -> list[tuple[str, str]]:
         ("Mode", str(state.get("mode") or "Unavailable")),
         ("Effect", str(state.get("effect") or "Unavailable")),
         ("Speed", speed_text),
-        ("Brightness", "Unavailable" if brightness is None else
-         f"{brightness} (high level)" if brightness == RIPPLE_HIGH_BRIGHTNESS else f"{brightness}/50"),
+        ("Brightness", f"{brightness}/{MAX_BRIGHTNESS}" if valid_brightness(brightness) else "Unavailable"),
         ("Firmware", str(state.get("fw_version") or "Unavailable")),
         (
             "Idle timer",

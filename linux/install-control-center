@@ -129,6 +129,10 @@ def install(
             Path("usr/lib/udev/rules.d/70-mechrevo-control-center-ite8291.rules"), 0o644,
         ),
         (
+            PACKAGING / "99-zz-mechrevo-kbd-backlight.rules",
+            Path("usr/lib/udev/rules.d/99-zz-mechrevo-kbd-backlight.rules"), 0o644,
+        ),
+        (
             PACKAGING / "mechrevo-control-center",
             Path("usr/bin/mechrevo-control-center"), 0o755,
         ),
@@ -197,6 +201,7 @@ def install(
         ROOT / "kernel" / "mechrevo_daily_controls.h",
         ROOT / "kernel" / "mechrevo_daily_performance.h",
         ROOT / "kernel" / "mechrevo_hotkey_dispatch.h",
+        ROOT / "kernel" / "mechrevo_kbd_backlight.h",
     ):
         target = dkms_root / source.name
         _copy(source, target, 0o755 if source.name == "dkms-build" else 0o644)

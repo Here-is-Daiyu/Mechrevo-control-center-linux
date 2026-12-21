@@ -26,6 +26,8 @@ makedepends=(
   'pkgconf'
 )
 optdepends=(
+  'upower: desktop keyboard backlight controls and OSD'
+  'brightnessctl: command-line keyboard backlight control'
   'gnome-control-center: Fn+F3 display settings in GNOME'
   'networkmanager: per-user Wi-Fi switch in the input page'
   'bluez: per-user Bluetooth switch in the input page'

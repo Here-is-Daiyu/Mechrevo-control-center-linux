@@ -10,6 +10,7 @@ import struct
 from pathlib import Path
 from typing import Any
 
+from .keyboard_light import valid_brightness
 
 OEM_MAGIC_GUID = "9f33f85c-13ca-4fd1-9c4a-96217722c593"
 OEM_MAGIC_PATH = Path(
@@ -37,7 +38,8 @@ WELCOME_EFFECTS = {
 }
 WELCOME_DIRECTIONS = ("none", "right", "left", "up", "down")
 WELCOME_SPEEDS = (10, 7, 5, 3, 1)
-WELCOME_BRIGHTNESS = (0, 8, 22, 36, 50)
+# These presets describe the Windows UI. Keep raw values distinguishable.
+OEM_BRIGHTNESS_STEPS = (0, 8, 22, 36, 50)
 
 MUX_MODE_VALUES = {"hybrid": 0, "dgpu": 1}
 MUX_MODE_NAMES = {value: name for name, value in MUX_MODE_VALUES.items()}
@@ -161,11 +163,12 @@ def _keyboard_welcome(payload: bytes) -> dict[str, Any]:
     if effect[:2] != b"\x08\x03" or effect[5] != 8:
         return result
     name = WELCOME_EFFECTS.get(effect[2])
-    if (not name or effect[3] not in WELCOME_SPEEDS or effect[4] not in WELCOME_BRIGHTNESS
-            or effect[6] >= len(WELCOME_DIRECTIONS) or effect[7] not in WELCOME_BRIGHTNESS):
+    if (not name or effect[3] not in WELCOME_SPEEDS or not valid_brightness(effect[4])
+            or effect[6] >= len(WELCOME_DIRECTIONS) or not valid_brightness(effect[7])):
         return result
     return dict(result, state="recorded", name=name, speed=effect[3], brightness=effect[4],
-                direction=WELCOME_DIRECTIONS[effect[6]], battery_brightness=effect[7])
+                direction=WELCOME_DIRECTIONS[effect[6]], battery_brightness=effect[7],
+                uses_oem_brightness_steps=effect[4] in OEM_BRIGHTNESS_STEPS and effect[7] in OEM_BRIGHTNESS_STEPS)
 
 
 def oem_magic_status(path: Path = OEM_MAGIC_PATH) -> dict[str, Any]:

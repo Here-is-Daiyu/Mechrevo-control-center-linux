@@ -5,6 +5,7 @@ import threading
 import time
 from pathlib import Path
 
+from .keyboard_light import MAX_BRIGHTNESS, valid_brightness
 from .task_validation import TaskError, require_not_cancelled
 
 CONFIG = Path("/etc/mechrevo-control-center/supply.json")
@@ -25,8 +26,8 @@ def validate(data):
         if not isinstance(row, dict) or set(row) != keys or row["mode"] not in MODES:
             raise ValueError("无效的性能档")
         level = row["brightness"]
-        if level is not None and (type(level) is not int or not 0 <= level <= 50):
-            raise ValueError("灯光亮度须为 0–50 或保持现状")
+        if level is not None and not valid_brightness(level):
+            raise ValueError(f"键盘亮度须为 0–{MAX_BRIGHTNESS} 的整数，或保持现状")
     return data
 
 

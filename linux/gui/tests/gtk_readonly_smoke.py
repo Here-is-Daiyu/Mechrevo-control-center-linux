@@ -37,9 +37,10 @@ class KeyboardFixture:
         self.firmware_requests: list[dict[str, object]] = []
         self._stop = threading.Event()
         self._mode = "custom-paused"
+        self._brightness_step = 20
         self._firmware: dict[str, object] = {
             "name": "unknown-0x33", "id": 51, "speed": 0,
-            "brightness": 80, "color": "none", "color_id": 0,
+            "brightness": 101, "color": "none", "color_id": 0,
             "direction": "none", "direction_id": 0,
             "reactive": False, "save": False,
         }
@@ -70,6 +71,8 @@ class KeyboardFixture:
         return {
             "schema_version": 1,
             "owner": "mechrevo-control-center-keyboardd",
+            "brightness_step": self._brightness_step,
+            "system_backlight": True,
             "available": True,
             "connected": True,
             "writable": True,
@@ -115,7 +118,9 @@ class KeyboardFixture:
                 payload = json.loads(request)
                 method = str(payload["method"])
                 self.methods.append(method)
-                if method == "SetCustomRipple":
+                if method == "SetBrightnessStep":
+                    self._brightness_step = payload["params"]["step"]
+                elif method == "SetCustomRipple":
                     self._mode = "custom"
                     self._custom = dict(payload["params"])
                 elif method == "SetFirmwareEffect":
@@ -190,7 +195,8 @@ def main() -> int:
         from mechrevo_cc.ui_preferences import UiPreferences
         from mechrevo_cc_gui.session_hotkeys import DISPLAY_PATH, MEDIA, NativeHotkeys
         from mechrevo_cc_gui.hotkey_lifecycle import ManagedHotkeys
-        from mechrevo_cc_gui import mux_page
+        from mechrevo_cc_gui import mux_page, supply_page
+        from mechrevo_cc.supply_policy import validate as validate_supply
         from mechrevo_cc.backend import SUPPORT_MUX_WAKE_DGPU
 
         application = MechrevoApplication()
@@ -271,6 +277,16 @@ def main() -> int:
                 tree = tuple(widgets(window))
                 if not hotkeys_checked[0]:
                     verify_mux_confirmation(window, tree)
+                    prefs = {"ac": {"mode": "keep", "brightness": 100},
+                             "battery": {"mode": "keep", "brightness": None, "eco": False}}
+                    with patch.object(supply_page, "read_config", return_value=prefs), \
+                            patch.object(supply_page, "apply_setting") as apply:
+                        group = supply_page.SupplyGroup()
+                        assert group.rows["battery"][1].get_selected() == 0
+                        group.rows["battery"][1].set_selected(1)
+                        group.save(None)
+                        saved = validate_supply(json.loads(apply.call_args.args[0][1]))
+                        assert saved["ac"]["brightness"] == 100 and saved["battery"]["brightness"] == 0
                     select_diagnostics = next(row for row in window._navigation_rows
                                               if row.get_name() == "diagnostics")
                     window._sidebar.select_row(select_diagnostics)
@@ -345,12 +361,13 @@ def main() -> int:
                 if phase[0] == 0:
                     keyboard = application._model.payload.get("keyboard_light", {})
                     assert keyboard.get("mode") == "custom-paused"
-                    assert keyboard.get("brightness") is None and keyboard.get("brightness_raw") == 80
+                    assert keyboard.get("brightness") is None and keyboard.get("brightness_raw") == 101
                     assert firmware_buttons[0].get_sensitive()
                     assert keyboard_fixture.methods.count("SetFirmwareEffect") == 0
                     phase[0] = 1
                     deadline[0] = time.monotonic() + 5
                     firmware_dropdowns[0].set_selected(2)
+                    window._stack.get_child_by_name("lighting")._firmware_brightness.set_value(100)
                     firmware_buttons[0].emit("clicked")
                     return GLib.SOURCE_CONTINUE
                 keyboard = application._model.payload.get("keyboard_light", {})
@@ -363,6 +380,21 @@ def main() -> int:
                             return GLib.SOURCE_CONTINUE
                         raise TimeoutError("GTK firmware effect command was not confirmed")
                     assert firmware_dropdowns[0].get_selected() == 2
+                    assert len(keyboard_fixture.firmware_requests) == 1
+                    assert keyboard_fixture.firmware_requests[0]["brightness"] == keyboard["brightness"] == 100
+                    page = window._stack.get_child_by_name("lighting")
+                    assert keyboard["system_backlight"] and page._brightness_step.get_value_as_int() == 20
+                    page._brightness_step.set_value(15)
+                    page._firmware_brightness.set_value(72)
+                    phase[0] = "step"
+                    deadline[0] = time.monotonic() + 5
+                    page._save_step.emit("clicked")
+                    return GLib.SOURCE_CONTINUE
+                if phase[0] == "step":
+                    page = window._stack.get_child_by_name("lighting")
+                    assert keyboard_fixture.methods.count("SetBrightnessStep") == 1
+                    assert keyboard["brightness_step"] == 15 and keyboard["brightness"] == 100
+                    assert page._firmware_brightness.get_value() == 72
                     assert len(keyboard_fixture.firmware_requests) == 1
                     phase[0] = 2
                     deadline[0] = time.monotonic() + 5
@@ -378,7 +410,7 @@ def main() -> int:
                     assert firmware_dropdowns[0].get_selected() == 9
                     phase[0] = 3
                     deadline[0] = time.monotonic() + 5
-                    next(w for w in tree if w.get_name() == "ripple-high-brightness").set_active(True)
+                    window._stack.get_child_by_name("lighting")._ripple_brightness.set_value(81)
                     ripple_buttons[0].emit("clicked")
                     return GLib.SOURCE_CONTINUE
                 if (
@@ -389,7 +421,7 @@ def main() -> int:
                         return GLib.SOURCE_CONTINUE
                     raise TimeoutError("GTK custom ripple command was not confirmed")
                 if phase[0] == 3:
-                    assert keyboard.get("brightness") == 80
+                    assert keyboard.get("brightness") == 81
                     assert keyboard_fixture.methods.count("SetCustomRipple") == 1
                     from datetime import datetime, timezone
                     page = window._stack.get_child_by_name('lighting')
@@ -425,6 +457,8 @@ def main() -> int:
                     page._welcome_slots.set_selected(1)
                     page._load_efi.emit("clicked")
                     assert page._welcome_params()["name"] == "gaming"
+                    assert page._welcome_params()["brightness"] == 50
+                    page._welcome_brightness.set_value(99)
                     assert page._welcome_slots.get_selected() == 0
                     assert "PreviewWelcomeEffect" not in keyboard_fixture.methods
                     page._welcome_slots.set_selected(1)
@@ -451,8 +485,11 @@ def main() -> int:
                     raise TimeoutError(page._welcome_row.get_subtitle())
                 assert keyboard_fixture.methods.count("SetWelcomeEffect") == 1
                 page._welcome_slots.set_selected(0)
+                page._welcome_brightness.set_value(0)
                 page._load_welcome(None)
                 assert page._welcome_slots.get_selected() == 1
+                assert page._welcome_params()["brightness"] == 99
+                assert UiPreferences(runtime / 'ui.json').values["last_welcome"]["brightness"] == 99
                 assert UiPreferences(runtime / 'ui.json').values["last_welcome"]["name"] == "gaming"
                 assert keyboard_fixture.methods.count("SetWelcomeEffect") == 1
                 page._mode_effect_switch.set_active(False)

@@ -1,4 +1,5 @@
 # The user-session daemon is the only ITE8291 interface owner.
+SUBSYSTEM=="misc", KERNEL=="mechrevo-kbd-backlight", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTR{idVendor}=="048d", ATTR{idProduct}=="6004", ATTR{bcdDevice}=="0003", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTR{idVendor}=="048d", ATTR{idProduct}=="6006", ATTR{bcdDevice}=="0003", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTR{idVendor}=="048d", ATTR{idProduct}=="600b", ATTR{bcdDevice}=="0003", MODE="0660", TAG+="uaccess"

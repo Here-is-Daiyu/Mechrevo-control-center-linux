@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import tempfile
 
+from .keyboard_light import valid_brightness
+
 DEFAULTS = {"state_notifications": True, "desktop_notifications": False}
 MODE_STYLES = {"diamond": "中心双菱形扩散", "circle": "中心圆环扩散", "legacy": "旋转键双环扩散"}
 OPTIONAL_DEFAULTS = {"mode_effects": False, "mode_style": "diamond", "last_welcome": None}
@@ -16,7 +18,7 @@ def _valid(key, value):
                 isinstance(value, dict) and set(value) == {"name", "speed", "brightness", "direction", "colors"}
                 and isinstance(value["name"], str) and isinstance(value["direction"], str)
                 and type(value["speed"]) is int and value["speed"] in (10, 7, 5, 3, 1)
-                and type(value["brightness"]) is int and value["brightness"] in (0, 8, 22, 36, 50)
+                and valid_brightness(value["brightness"])
                 and isinstance(value["colors"], list) and len(value["colors"]) <= 7
                 and all(isinstance(c, str) and re.fullmatch("[0-9a-fA-F]{6}", c) for c in value["colors"]))
     if key == "mode_style":

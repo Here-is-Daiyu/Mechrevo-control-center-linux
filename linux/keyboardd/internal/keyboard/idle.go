@@ -30,11 +30,10 @@ type IdleTimerStatus struct {
 }
 
 type runtimeSnapshot struct {
-	mode                string
-	firmware            usb.Effect
-	customRipple        *CustomRippleParams
-	offReadback         usb.Effect
-	rippleHighConfirmed bool
+	mode         string
+	firmware     usb.Effect
+	customRipple *CustomRippleParams
+	offReadback  usb.Effect
 }
 
 func (c *Controller) captureRuntimeSnapshotLocked(
@@ -60,7 +59,6 @@ func (c *Controller) captureRuntimeSnapshotLocked(
 		config := c.renderer.Config()
 		snapshot.mode = "custom"
 		snapshot.customRipple = &config
-		snapshot.rippleHighConfirmed = c.activeConfig.rippleHighConfirmed
 		expected := usb.Effect{0x33, 0, byte(config.Brightness), 0, 0, 0}
 		if actual != expected {
 			return nil, nil, fmt.Errorf(
@@ -258,7 +256,6 @@ func (c *Controller) SetIdleTimer(seconds int) (Status, error) {
 		}
 		config := *snapshot.customRipple
 		candidate.CustomRipple = &config
-		candidate.rippleHighConfirmed = snapshot.rippleHighConfirmed
 	default:
 		c.armIdleTimerLocked()
 		return Status{}, fmt.Errorf(
@@ -351,6 +348,9 @@ func (c *Controller) enterIdleLocked() error {
 	snapshot, hardware, err := c.captureRuntimeSnapshotLocked("idle")
 	if err != nil {
 		return err
+	}
+	if snapshot.mode == "unrestorable-user-mode" || snapshot.activeEffect()[2] > usb.MaxBrightness {
+		return fmt.Errorf("cannot restore current keyboard state after idle")
 	}
 	if snapshot.mode == "custom" {
 		snapshot.offReadback = snapshot.activeEffect()
@@ -469,6 +469,9 @@ func (c *Controller) restoreRuntimeSnapshotLocked(snapshot *runtimeSnapshot) err
 	switch snapshot.mode {
 	case "firmware":
 		expected := snapshot.firmware
+		if err := usb.ValidateBrightness(int(expected[2])); err != nil {
+			return err
+		}
 		expected[5] = 0
 		if err := hardware.SetEffect(
 			0x02, expected[0], expected[1], expected[2], expected[3], expected[4], false,
@@ -493,13 +496,7 @@ func (c *Controller) restoreRuntimeSnapshotLocked(snapshot *runtimeSnapshot) err
 		if rendererError != nil {
 			return rendererError
 		}
-		if config.Brightness == ripple.HighBrightness && !snapshot.rippleHighConfirmed {
-			// Attach to an observed Fn level only if its exact marker survived.
-			rendererError = renderer.StartPreservingUserMode()
-		} else {
-			rendererError = renderer.Start()
-		}
-		if rendererError != nil {
+		if rendererError = renderer.Start(); rendererError != nil {
 			c.disconnectLocked()
 			return fmt.Errorf("custom ripple restore failed: %w", rendererError)
 		}

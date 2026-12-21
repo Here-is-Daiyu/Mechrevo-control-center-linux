@@ -14,6 +14,7 @@ import threading
 from typing import Any, Protocol
 
 from mechrevo_cc.capabilities import capability_metadata
+from mechrevo_cc.keyboard_light import MAX_BRIGHTNESS, valid_brightness
 
 
 LOGGER = logging.getLogger(__name__)
@@ -544,7 +545,7 @@ def _current_value(payload: Mapping[str, Any], feature_key: str) -> tuple[str, b
             return f"HID 0x88 {_text(keyboard_light.get('effect'))}", connected
         if feature_key == "keyboard_light_brightness":
             brightness = keyboard_light.get("brightness")
-            value = f"{brightness}/50" if isinstance(brightness, (int, float)) else "Unavailable"
+            value = f"{brightness}/{MAX_BRIGHTNESS}" if valid_brightness(brightness) else "Unavailable"
             return f"HID 0x88 {value}", connected
         if feature_key == "keyboard_light_speed":
             speed = keyboard_light.get("speed")

@@ -152,7 +152,7 @@ func TestStatusAdoptsBrightnessWithoutStoppingRendererOrSaving(t *testing.T) {
 	before, _ := os.ReadFile(c.configPath)
 	renderer := c.renderer
 	frames := h.FrameCalls()
-	for _, level := range []byte{12, 0, 25} {
+	for _, level := range []byte{12, 0, 51, 79, 81, 100, 25} {
 		h.effect[2] = level
 		status := c.Status()
 		if status.Mode != "custom" || c.renderer != renderer || status.Effect.Brightness != int(level) ||
@@ -171,18 +171,18 @@ func TestUnknownBrightnessRemainsVisibleAndFullEffectCanReplaceIt(t *testing.T) 
 		t.Run(target, func(t *testing.T) {
 			h := &fakeHardware{connected: true}
 			c := recoveryController(t, func() (Hardware, error) { return h, nil })
-			h.effect[2] = 81
+			h.effect[2] = 101
 			frames := h.FrameCalls()
 			for i := 0; i < 3; i++ {
 				status := c.Status()
 				if status.Mode != "custom-paused" || !status.Connected || !status.Writable ||
 					!status.HIDEffectReadback || !status.Recovery.Pending || status.LastError == "" ||
-					status.Effect.Brightness != 81 || h.FrameCalls() != frames {
+					status.Effect.Brightness != 101 || h.FrameCalls() != frames {
 					t.Fatalf("lost anomalous read-back: %+v", status)
 				}
 			}
 			c.ObserveActivity("")
-			if h.effect[2] != 81 || h.FrameCalls() != frames || !c.recovery.Pending {
+			if h.effect[2] != 101 || h.FrameCalls() != frames || !c.recovery.Pending {
 				t.Fatal("recovery guessed a brightness for an unknown marker")
 			}
 			var status Status
@@ -192,7 +192,7 @@ func TestUnknownBrightnessRemainsVisibleAndFullEffectCanReplaceIt(t *testing.T) 
 			} else {
 				status, err = c.SetCustomRipple(*c.activeConfig.CustomRipple)
 			}
-			if err != nil || status.Mode != target || status.Recovery.Pending || status.LastError != "" || h.effect[2] > 50 {
+			if err != nil || status.Mode != target || status.Recovery.Pending || status.LastError != "" || h.effect[2] != byte(status.Effect.Brightness) {
 				t.Fatalf("explicit full effect could not recover: %+v / %v", status, err)
 			}
 		})
@@ -205,7 +205,6 @@ func TestFnBrightnessTraceKeepsRendererAndNeverRewritesOrPersistsHardwareLevels(
 	before, _ := os.ReadFile(c.configPath)
 	renderer := c.renderer
 	frames, enables, writes := h.FrameCalls(), h.userModeCalls, h.brightnessCalls
-	// Fn observations, including 80, do not authorize a persisted high level.
 	for _, level := range []byte{25, 0, 40, 0, 40, 80, 40, 0, 40, 80, 40} {
 		h.effect[2] = level
 		status := c.Status()
@@ -215,14 +214,6 @@ func TestFnBrightnessTraceKeepsRendererAndNeverRewritesOrPersistsHardwareLevels(
 			h.FrameCalls() != frames || h.userModeCalls != enables || h.brightnessCalls != writes {
 			t.Fatalf("Fn level %d lost renderer or rewrote hardware: %+v", level, status)
 		}
-	}
-	h.effect[2] = 80
-	c.Status()
-	if _, err := c.SetIdleTimer(10); err == nil {
-		t.Fatal("persisted raw80 as a writable software config")
-	}
-	if _, err := c.SetBrightness(80); err == nil || h.brightnessCalls != writes {
-		t.Fatal("generic brightness command accepted the ripple-only high level")
 	}
 	after, _ := os.ReadFile(c.configPath)
 	if string(before) != string(after) {
@@ -259,26 +250,39 @@ func TestExplicitHighRippleRequiresVerifiedApplyBeforeRecoveryCanReplay(t *testi
 	}
 }
 
-func TestRaw80SnapshotReattachesFramesOnlyWhenExactMarkerSurvives(t *testing.T) {
-	h := &fakeHardware{connected: true}
-	c := recoveryController(t, func() (Hardware, error) { return h, nil })
-	h.effect[2] = 80
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	snapshot, _, err := c.captureRuntimeSnapshotLocked("fixture")
-	if err != nil || snapshot.customRipple.Brightness != 80 {
-		t.Fatalf("could not capture observed80: %v", err)
+func TestBrightnessCommandsPersistAndRestoreFullRange(t *testing.T) {
+	c, h := modeController(t)
+	for _, level := range []int{-1, 101, 256} {
+		if _, err := c.SetBrightness(level); err == nil || h.brightnessCalls != 0 {
+			t.Fatalf("invalid brightness %d reached hardware", level)
+		}
 	}
-	enables, frames := h.userModeCalls, h.FrameCalls()
-	if err := c.restoreRuntimeSnapshotLocked(snapshot); err != nil || h.userModeCalls != enables ||
-		h.effect[2] != 80 || h.FrameCalls() != frames+1 {
-		t.Fatalf("reattachment rewrote raw brightness: %v", err)
+	if _, err := c.SetFirmwareEffect(FirmwareParams{Name: "wave", Speed: 4, Brightness: 100, Color: "blue", Direction: "left"}); err != nil || h.effect[2] != 100 {
+		t.Fatalf("firmware brightness: %v, %v", h.effect, err)
 	}
-	h.effect = usb.Effect{}
-	frames = h.FrameCalls()
-	if err := c.restoreRuntimeSnapshotLocked(snapshot); err == nil || h.userModeCalls != enables ||
-		h.effect != (usb.Effect{}) || h.FrameCalls() != frames {
-		t.Fatal("missing80 marker was recreated using an unqualified brightness write")
+	for _, mode := range []string{"firmware", "custom"} {
+		if mode == "custom" {
+			if _, err := c.SetCustomRipple(CustomRippleParams{Speed: .05, Brightness: 79}); err != nil || h.effect[2] != 79 {
+				t.Fatalf("ripple brightness: %v, %v", h.effect, err)
+			}
+		}
+		for _, level := range []int{0, 51, 80, 99, 100} {
+			status, err := c.SetBrightness(level)
+			if err != nil || status.Mode != mode || status.Effect.Brightness != level || int(h.effect[2]) != level || status.LastError != "" {
+				t.Fatalf("%s level %d: %+v, %v", mode, level, status, err)
+			}
+		}
+		if _, err := c.SetIdleTimer(10); err != nil {
+			t.Fatal(err)
+		}
+		enterIdleNow(t, c)
+		c.ObserveActivity("")
+		if h.effect[2] != 100 {
+			t.Fatalf("%s idle restored %v", mode, h.effect)
+		}
+		if err := c.Restore(); err != nil || c.Status().Mode != mode || h.effect[2] != 100 {
+			t.Fatalf("%s restore: %v, %v", mode, h.effect, err)
+		}
 	}
 }
 

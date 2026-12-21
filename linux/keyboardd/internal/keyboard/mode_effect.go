@@ -54,9 +54,6 @@ func (c *Controller) PlayModeEffectStyle(mode, style string) (Status, error) {
 		return c.statusLocked(), nil
 	}
 	if c.renderer == nil {
-		if snapshot.activeEffect()[2] > 50 {
-			return Status{}, fmt.Errorf("apply a full ripple effect to use high brightness")
-		}
 		engine, err := ripple.New(hardware, c.layout, ripple.Config{Speed: .05, Brightness: int(snapshot.activeEffect()[2])})
 		if err != nil {
 			return Status{}, err
