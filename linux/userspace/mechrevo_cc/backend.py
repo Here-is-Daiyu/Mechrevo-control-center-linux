@@ -340,7 +340,10 @@ def snapshot_dict(snapshot: Snapshot) -> dict[str, object]:
         snapshot.logo_green_raw,
         snapshot.logo_blue_raw,
     ]
-    result["logo_effectively_on"] = snapshot.logo_brightness > 0
+    # The configured level can survive a power change with all outputs dark.
+    result["logo_configured_on"] = snapshot.logo_brightness > 0
+    result["logo_effectively_on"] = result["logo_configured_on"]  # Legacy API alias.
+    result["logo_output_on"] = None
     battery_health_names = {
         0: "performance",
         1: "balanced",

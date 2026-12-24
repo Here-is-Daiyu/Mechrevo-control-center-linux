@@ -6,12 +6,14 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'userspace'))
 from mechrevo_cc.lock_logo import LogoLockPolicy, LogindSessions, restore_request, logo_signature
 from mechrevo_cc.profile import logo_color_raw
 from mechrevo_cc.daily_controls import DailyRequest, NativeDailyControls
 from mechrevo_cc.daily_tasks import DailyTasks, DailyAudit
+from mechrevo_cc import supply_policy
 from test_daily_controls import FakeBackend
 
 
@@ -46,6 +48,48 @@ class LockLogoTests(unittest.TestCase):
         if self.tasks.worker is not None:
             self.tasks.worker.join(2)
             self.assertFalse(self.tasks.worker.is_alive())
+
+    def test_supply_logo_only_reapplies_lit_snapshot_once_after_stable_edge(self):
+        policy = supply_policy.SupplyLogoPolicy(self.tasks, ':1.20', self.policy)
+        rules = supply_policy.validate(dict(ac=dict(mode='keep', brightness=None),
+                                           battery=dict(mode='keep', brightness=None, reapply_logo=True)))
+        before = logo_signature(self.backend.current)
+        with patch.object(supply_policy, 'read_config', return_value=rules), \
+                patch.object(supply_policy, 'power_source', return_value='battery'):
+            for now, source in [(0, 'battery'), (10, 'battery'), (12, 'ac'), (20, 'ac'),
+                                (22, 'battery'), (24, 'ac'), (26, 'battery'), (32, 'battery')]:
+                policy.observe(rules, source, now)
+            self.assertIsNone(self.tasks.worker)
+            policy.observe(rules, 'battery', 34)
+            self.tasks.worker.join(2)
+            policy.observe(rules, 'battery', 36)
+            self.assertEqual(self.tasks.audit.load()['origin'], 'power-logo')
+            self.assertEqual(logo_signature(self.backend.current), before)
+            for locked, level in ((True, 3), (False, 0)):
+                self.sessions.values[self.session] = locked
+                self.backend.current['logo_brightness'] = level
+                policy.observe(rules, 'ac', 40, gap=True)
+                policy.observe(rules, 'battery', 42)
+                policy.observe(rules, 'battery', 50)
+            self.assertEqual(len(self.backend.calls), 1)
+
+    def test_supply_logo_keeps_intervening_manual_change(self):
+        policy = supply_policy.SupplyLogoPolicy(self.tasks, ':1.20', self.policy)
+        rules = dict(ac=dict(mode='keep', brightness=None),
+                     battery=dict(mode='keep', brightness=None, reapply_logo=True))
+        original = self.native.execute
+        def changed(*args):
+            self.backend.current['logo_brightness'] = 0
+            return original(*args)
+        self.native.execute = changed
+        with patch.object(supply_policy, 'read_config', return_value=rules), \
+                patch.object(supply_policy, 'power_source', return_value='battery'):
+            policy.observe(rules, 'ac', 0)
+            policy.observe(rules, 'battery', 2)
+            policy.observe(rules, 'battery', 10)
+            self.tasks.worker.join(2)
+        self.assertEqual(self.backend.calls, [])
+        self.assertEqual(self.tasks.audit.load()['error_code'], 'cancelled')
 
     def test_default_off_and_policy_persistence_without_hardware_writes(self):
         self.sessions.values[self.session] = True

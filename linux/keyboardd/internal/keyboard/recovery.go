@@ -20,6 +20,19 @@ type RecoveryStatus struct {
 
 const recoveryRetryInterval = time.Second
 
+// MRO57 can recall an EC brightness step on AC/DC changes. A hardware Fn
+// change can look identical, so protect only one nonzero drop per edge.
+func (c *Controller) powerBrightnessDrop(actual, target usb.Effect, now time.Time) bool {
+	if !now.Before(c.recoveryPowerUntil) || actual[2] >= target[2] {
+		return false
+	}
+	if actual[2] != 0 && (!c.recoveryPowerStep || (actual[2] != 40 && actual[2] != 80)) {
+		return false
+	}
+	actual[2] = target[2]
+	return actual == target
+}
+
 // Hardware brightness keys may change the user-mode brightness byte without
 // changing its protocol. Adopt that read-back in memory; Status never writes.
 func (c *Controller) observeRendererEffectLocked(actual usb.Effect, now time.Time) {
@@ -33,10 +46,15 @@ func (c *Controller) observeRendererEffectLocked(actual usb.Effect, now time.Tim
 		return
 	}
 	if rendererError == "" && actual[0] == 0x33 && actual[1] == 0 &&
-		actual[2] <= usb.MaxBrightness && actual[3] == 0 && actual[4] == 0 && actual[5] == 0 &&
-		!(actual[2] == 0 && now.Before(c.recoveryPowerUntil)) {
+		actual[2] <= usb.MaxBrightness && actual[3] == 0 && actual[4] == 0 && actual[5] == 0 {
 		config.Brightness = int(actual[2])
 		c.renderer.SetBrightness(config.Brightness)
+		// Report the observed level and keep explicit adjustments usable.
+		// Only the last verified target survives until built-in activity.
+		if c.powerBrightnessDrop(actual, expected, now) {
+			c.markRecoveryLocked("power-brightness-drop")
+			return
+		}
 		if c.activeConfig.Mode == "custom" {
 			c.activeConfig.CustomRipple = &config
 		}
@@ -85,6 +103,7 @@ func (c *Controller) ObservePowerTransition() {
 		// Some firmware resets the lighting a few seconds after the AC edge.
 		// During this window, check only on built-in activity, at most once/s.
 		c.recoveryPowerUntil = time.Now().Add(30 * time.Second)
+		c.recoveryPowerStep = true
 	}
 }
 
@@ -183,7 +202,8 @@ func (c *Controller) recoverOnActivityLocked(now time.Time) error {
 	}
 	// A different live firmware effect is an external choice, not a reset to off.
 	// Adopt it in memory without rewriting the user's persisted configuration.
-	if actual[0] != 0 && actual[0] != 0x33 && actual != snapshot.activeEffect() {
+	drop := c.powerBrightnessDrop(actual, snapshot.activeEffect(), now)
+	if actual[0] != 0 && actual[0] != 0x33 && actual != snapshot.activeEffect() && !drop {
 		c.stopRendererLocked()
 		params, decodeError := firmwareParamsFromEffect(actual)
 		c.activeConfig = storedConfig{IdleTimeoutSeconds: c.idleTimeoutSeconds}
@@ -212,15 +232,12 @@ func (c *Controller) recoverOnActivityLocked(now time.Time) error {
 	}
 	if snapshot.mode == "custom" && actual == snapshot.activeEffect() &&
 		c.renderer != nil && !c.recoveryForce {
+		c.renderer.SetBrightness(int(actual[2]))
+		c.publishLevelLocked(int(actual[2]))
 		c.clearRecoveryLocked(false)
 		return nil
 	}
-	// On this machine unplugging AC can reset only the brightness byte to zero
-	// while leaving the active 0x33 marker intact. During power settling retain
-	// the verified pre-edge brightness; outside that window adopt hardware keys.
-	// Explicit successful commands replace activeConfig, including an off target.
-	if snapshot.mode == "custom" && knownUserMarker && actual[1] == 0 &&
-		!(actual[2] == 0 && now.Before(c.recoveryPowerUntil)) {
+	if snapshot.mode == "custom" && knownUserMarker && actual[1] == 0 && !drop {
 		snapshot.customRipple.Brightness = int(actual[2])
 	}
 	// A verified software brightness of zero must never be raised by recovery.
@@ -234,6 +251,10 @@ func (c *Controller) recoverOnActivityLocked(now time.Time) error {
 	}
 	if err := c.restoreRuntimeSnapshotLocked(snapshot); err != nil {
 		return c.recoveryFailedLocked(err)
+	}
+	if drop {
+		c.recoveryPowerStep = false
+		log.Printf("keyboard power transition: restored brightness %d -> %d", actual[2], snapshot.activeEffect()[2])
 	}
 	if snapshot.mode == "custom" {
 		c.activeConfig.CustomRipple = snapshot.customRipple

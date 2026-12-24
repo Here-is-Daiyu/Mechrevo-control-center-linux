@@ -222,7 +222,7 @@ class LogoLockPolicy:
                     self.saved = saved = None
             if saved and not locked and sessions.get(saved["session"]) is False:
                 try:
-                    record = tasks.submit_unlock_logo_restore(sender, saved["raw"], _RestoreAuthorizer(self, saved, tasks))
+                    record = tasks.submit_policy_logo(sender, saved["raw"], _RestoreAuthorizer(self, saved, tasks))
                 except TaskError as error:
                     if error.code == "busy": return
                     raise

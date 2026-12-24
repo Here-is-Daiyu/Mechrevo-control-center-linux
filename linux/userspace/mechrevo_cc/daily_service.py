@@ -1,7 +1,7 @@
 """Optional committed-settings object hosted by the existing system service."""
 import threading
 from pathlib import Path
-from .supply_policy import watch
+from .supply_policy import SupplyLogoPolicy, watch
 from .task_validation import TaskError
 from .task_service import TaskDbusService
 from .dbus_endpoints import SETTINGS_INTERFACE as INTERFACE, SETTINGS_PATH as PATH
@@ -43,7 +43,8 @@ class DailyDbusService(TaskDbusService):
                         return False
                     raise
                 return True
-            self._supply_thread = threading.Thread(target=watch, args=("mode", apply, self._supply_stop),
+            logo = SupplyLogoPolicy(self.tasks, sender, self.lock_policy)
+            self._supply_thread = threading.Thread(target=watch, args=("mode", apply, self._supply_stop, logo),
                                                   daemon=True, name="supply-mode")
             self._supply_thread.start()
 

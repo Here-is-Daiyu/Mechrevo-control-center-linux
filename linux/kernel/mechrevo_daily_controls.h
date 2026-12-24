@@ -163,6 +163,9 @@ static int mcc_daily_logo(struct mcc_device *mdev,
 	fields[3].target = mcc_logo_color_raw(r->green);
 	fields[4].target = mcc_logo_color_raw(r->blue);
 	fields[5].target = r->enabled ? r->brightness << 5 : 0;
+	if (r->enabled && (fields[0].before & WIN_KEY_TRIGGER_BIT) &&
+	    ((fields[0].before ^ fields[0].target) & LOGO_MIX_BIT))
+		return -EBUSY;
 	/* Off preserves effect/RGB. Breathing/Mix preserve unused RGB bytes. */
 	if (!r->enabled) {
 		fields[0].mask = 0;
@@ -171,8 +174,12 @@ static int mcc_daily_logo(struct mcc_device *mdev,
 	if (!r->enabled || r->effect != MCC_LOGO_SINGLE)
 		for (i = 2; i <= 4; i++)
 			fields[i].mask = 0;
+	/* A same-value reapply needs only the request. Avoid replaying other
+	 * triggers in shared registers when their Logo bits are unchanged.
+	 */
 	for (i = 0; i < ARRAY_SIZE(fields); i++) {
-		if (!fields[i].mask)
+		if (fields[i].offset != EC_LOGO_APPLY &&
+		    !((fields[i].before ^ fields[i].target) & fields[i].mask))
 			continue;
 		last = i; /* A transport error may occur after the EC accepted a write. */
 		ret = mcc_ec_update_bits_verified(mdev, fields[i].offset,
@@ -180,9 +187,9 @@ static int mcc_daily_logo(struct mcc_device *mdev,
 		if (ret)
 			goto rollback;
 	}
-	/* Verify the complete target again after the final apply strobe. */
+	/* Verify persistent data again. The EC may already have cleared APPLY. */
 	for (i = 0; i < ARRAY_SIZE(fields); i++) {
-		if (!fields[i].mask)
+		if (!fields[i].mask || fields[i].offset == EC_LOGO_APPLY)
 			continue;
 		ret = mcc_ec_read(mdev, fields[i].offset, &current_value);
 		if (!ret && (current_value & fields[i].mask) !=

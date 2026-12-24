@@ -723,7 +723,8 @@ class LightingPage(Adw.PreferencesPage):
         self._ripple_apply.connect("clicked", self._on_ripple_apply)
 
         self._logo_group = Adw.PreferencesGroup(
-            title="A 面 Logo 灯"
+            title="A 面 Logo 灯",
+            description="显示配置亮度，无法检测实际发光。拔电后变暗或熄灭时，可直接再次应用当前设置。",
         )
 
         self.add(self._firmware_group)

@@ -12,6 +12,7 @@ class SupplyGroup(Adw.PreferencesGroup):
         super().__init__(title="供电偏好", description="供电状态稳定 8 秒后应用一次；保持现状会保留当前设置。")
         grid = Gtk.Grid(column_spacing=12, row_spacing=8, column_homogeneous=True)
         self.rows = {}
+        self.reapply_logo = {}
         try:
             config = read_config()
         except (ValueError, OSError) as error:
@@ -29,9 +30,14 @@ class SupplyGroup(Adw.PreferencesGroup):
             for widget, label in ((mode, "性能档"), (bright, "键盘亮度")):
                 box.append(Gtk.Label(label=label, xalign=0))
                 box.append(widget)
+            logo = Gtk.CheckButton(label="重新应用 Logo 灯", active=config[source].get("reapply_logo", False))
+            self.reapply_logo[source] = logo
+            box.append(logo)
             grid.attach(box, col, 0, 1, 1)
             self.rows[source] = mode, bright
         self.add(grid)
+        self.add(Adw.ActionRow(title="切换供电后 Logo 灯变暗或熄灭时可启用",
+                               subtitle="解锁状态下按当前配置重发一次。已关灯时跳过，可能更新对应供电下的亮度记忆。"))
         eco = Adw.ActionRow(title="电池供电时关闭独显", subtitle="混合输出下，等待独显程序退出、外接屏断开。")
         self.eco = Gtk.Switch(active=config["battery"].get("eco", False), valign=Gtk.Align.CENTER)
         if not OWNED.is_file() and not self.eco.get_active():
@@ -51,6 +57,7 @@ class SupplyGroup(Adw.PreferencesGroup):
         for source, (mode, bright) in self.rows.items():
             level = bright.get_selected()
             data[source] = {"mode": MODES[mode.get_selected()], "brightness": level - 1 if level else None}
+            data[source]["reapply_logo"] = self.reapply_logo[source].get_active()
         data["battery"]["eco"] = self.eco.get_active()
         self.set_sensitive(False)
         def done(error):

@@ -449,6 +449,12 @@ static int mcc_ec_write_verified(struct mcc_device *mdev, u16 offset, u8 value)
 		return ((actual ^ value) &
 			(u8)~FAN_MODE_PHYSICAL_KEY_AUX_BIT) ? -EIO : 0;
 
+	/* MRO57 clears the request before consuming it. The other bits
+	 * include keyboard state and must still match the masked write.
+	 */
+	if (offset == EC_LOGO_APPLY && (value & LOGO_APPLY_BIT))
+		actual |= LOGO_APPLY_BIT;
+
 	return actual == value ? 0 : -EIO;
 }
 
@@ -461,6 +467,8 @@ static int mcc_ec_update_bits_verified(struct mcc_device *mdev, u16 offset,
 	ret = mcc_ec_read(mdev, offset, &current_value);
 	if (ret)
 		return ret;
+	if (offset == EC_LOGO_MODE && (current_value & WIN_KEY_TRIGGER_BIT))
+		return -EBUSY;
 	value = (current_value & ~mask) | (value & mask);
 	return mcc_ec_write_verified(mdev, offset, value);
 }
@@ -1335,7 +1343,7 @@ static int mcc_write_raw_state(struct mcc_device *mdev,
 			current_logo_red != state->logo_red ||
 			current_logo_green != state->logo_green ||
 			current_logo_blue != state->logo_blue ||
-			current_logo_apply != state->logo_apply ||
+			((current_logo_apply ^ state->logo_apply) & ~LOGO_APPLY_BIT) ||
 			current_logo_control != state->logo_control ||
 			(current_fan_respective & LOGO_BREATHING_MASK) !=
 			(state->fan_respective & LOGO_BREATHING_MASK);

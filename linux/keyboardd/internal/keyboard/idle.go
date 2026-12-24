@@ -383,6 +383,14 @@ func (c *Controller) enterIdleLocked() error {
 			),
 		)
 	}
+	// The EC may have dimmed the keyboard before the first key. Verify the
+	// off marker against the live level, then wake to the pre-edge target.
+	if target := c.activeSnapshotLocked(); target != nil &&
+		c.powerBrightnessDrop(snapshot.activeEffect(), target.activeEffect(), time.Now()) {
+		target.offReadback = snapshot.offReadback
+		snapshot = target
+		c.recoveryPowerStep = false
+	}
 	c.idleSnapshot = snapshot
 	c.idleSleeping = true
 	c.idleLastTransition = time.Now()

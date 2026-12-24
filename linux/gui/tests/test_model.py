@@ -35,6 +35,29 @@ from mechrevo_cc_gui.keyboard_light import (
 
 class ModelTests(unittest.TestCase):
 
+    def test_gpu_readback_hides_inactive_budgets(self):
+        snapshot = dict(gpu_ctgp_control_enabled=0, gpu_ctgp_target_w=115,
+                        gpu_dynamic_boost_control_enabled=0, gpu_dynamic_boost_enabled=1,
+                        gpu_dynamic_boost_w=25)
+        def value():
+            return capability_view({"backend": {"snapshot": snapshot}}, "custom_gpu_ctgp_dynamic_boost").value
+        self.assertNotIn("W", value())
+        snapshot["gpu_dynamic_boost_control_enabled"] = 1
+        self.assertIn("25 W", value())
+        snapshot.update(gpu_dynamic_boost_enabled=0, gpu_ctgp_control_enabled=1)
+        self.assertNotIn("25 W", value())
+        self.assertIn("115 W", value())
+
+    def test_gpu_partial_sleep_explains_audio_and_cumulative_time(self):
+        gpu = dict(state="unconfirmed", pci_address="0000:01:00.0", functions=[
+            dict(pci_address="0000:01:00.0", runtime_suspended_ms="42420", runtime_status="suspended"),
+            {"pci_address": "0000:01:00.1", "class": "0x040300", "runtime_status": "active"}])
+        payload = {"standard_linux": {"nvidia_runtime_pm": {"gpus": [gpu]}}}
+        value = capability_view(payload, "nvidia_runtime_pm").value
+        self.assertIn("音频", value)
+        self.assertIn("42 秒", value)
+        self.assertNotIn("D3cold", value)
+
     def test_async_command_lifecycle_is_single_flight_and_terminal_after_close(
         self,
     ) -> None:

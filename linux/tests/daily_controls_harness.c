@@ -31,6 +31,7 @@ static u8 ec[4096];
 static int writes, fail_write, fail_restore, alien, input_failure;
 static int reads, fail_read, fail_before_write, win_triggers;
 static bool trigger_after_failure;
+static u8 apply_change;
 static bool locked, fn;
 static u8 mux_power;
 static bool mux_supported;
@@ -50,6 +51,7 @@ static int mcc_ec_write(struct mcc_device *m, u16 off, u8 value) {
     if (writes == fail_before_write) return -EIO;
     if (off == EC_LOGO_MODE && (value & WIN_KEY_TRIGGER_BIT)) ++win_triggers;
     ec[off] = value;
+    if (off == EC_LOGO_APPLY) ec[off] ^= apply_change;
     if (off == EC_CUSTOM_STATUS && (value & BIT(4)))
         ec[off] = (value & ~BIT(4)) ^ BIT(3);
     if (writes == fail_write) {
@@ -61,6 +63,8 @@ static int mcc_ec_write(struct mcc_device *m, u16 off, u8 value) {
 }
 #include "daily_test_transport.h"
 static int mcc_ec_update_bits_verified(struct mcc_device *m, u16 off, u8 mask, u8 value) {
+    if (off == EC_LOGO_APPLY)
+        return mcc_ec_write_verified(m, off, (ec[off] & ~mask) | (value & mask));
     assert(m->lock); ++writes;
     ec[off] = (ec[off] & ~mask) | (value & mask);
     if (writes == fail_write) {
@@ -102,6 +106,7 @@ static void reset(void) {
     ec[EC_FAN_RESPECTIVE] = 0x80; ec[EC_LOGO_RED] = 10;
     ec[EC_LOGO_GREEN] = 20; ec[EC_LOGO_BLUE] = 30;
     writes = fail_write = fail_restore = alien = input_failure = 0;
+    apply_change = 0;
     reads = fail_read = fail_before_write = win_triggers = 0; trigger_after_failure = false;
     locked = fn = enable_shared_hotkey_dispatch = false;
     mux_power = 0xaa; mux_supported = true; mux_error = 0;
@@ -202,9 +207,15 @@ int main(void) {
     assert(input(&r) == -EUCLEAN && writes == 2);
     reset(); r.selector = 1; assert(input(&r) == 0 && fn && !locked); r.selector = 0;
     struct mcc_daily_logo_request l = logo();
-    reset(); assert(light(&l) == 0 && !device.owner && writes == 7);
+    reset(); apply_change = LOGO_APPLY_BIT;
+    assert(light(&l) == 0 && !device.owner && writes == 5 && !ec[EC_LOGO_APPLY]);
     assert(ec[EC_LOGO_RED] == 50 && ec[EC_LOGO_GREEN] == 10 && ec[EC_LOGO_BLUE] == 20);
     assert(ec[EC_LOGO_CONTROL] == 0x81 && ec[EC_LOGO_MODE] == 0x11 && ec[EC_FAN_RESPECTIVE] == 0x80);
+    l.expected_red_raw = 50; l.expected_green_raw = 10; l.expected_blue_raw = 20; l.expected_brightness = 4;
+    assert(light(&l) == 0 && writes == 6 && !ec[EC_LOGO_APPLY]);
+    apply_change |= BIT(5);
+    assert(light(&l) == -EUCLEAN && device.daily_blocked);
+    l = logo();
     reset(); l.expected_red_raw++; assert(light(&l) == -EAGAIN && !writes); l = logo();
     reset(); ec[EC_LOGO_CONTROL] &= ~LOGO_SUPPORT_BIT; assert(light(&l) == -EOPNOTSUPP && !writes);
     reset(); l.target.red = l.target.green = l.target.blue = 1; assert(light(&l) == -EINVAL && !writes); l = logo();
@@ -214,15 +225,19 @@ int main(void) {
     assert(light(&l) == 0 && writes == 2 && ec[EC_LOGO_CONTROL] == 1 && ec[EC_LOGO_RED] == 10);
     l = logo(); reset(); l.target.effect = MCC_LOGO_BREATHING;
     l.target.red = l.target.green = l.target.blue = 0; l.target.breathing_color = 7;
-    assert(light(&l) == 0 && writes == 4 && ec[EC_FAN_RESPECTIVE] == 0x87 && ec[EC_LOGO_RED] == 10);
-    l = logo(); reset(); fail_write = 4;
+    assert(light(&l) == 0 && writes == 3 && ec[EC_FAN_RESPECTIVE] == 0x87 && ec[EC_LOGO_RED] == 10);
+    reset(); l.target.effect = MCC_LOGO_MIX; l.target.breathing_color = 0;
+    assert(light(&l) == -EBUSY && !writes);
+    ec[EC_LOGO_MODE] &= ~WIN_KEY_TRIGGER_BIT;
+    assert(light(&l) == 0 && (ec[EC_LOGO_MODE] & LOGO_MIX_BIT));
+    l = logo(); reset(); fail_write = 2;
     assert(light(&l) == -EIO && !device.daily_blocked);
     assert(ec[EC_LOGO_RED] == 10 && ec[EC_LOGO_GREEN] == 20 && ec[EC_LOGO_BLUE] == 30);
     assert(ec[EC_LOGO_MODE] == 0 && ec[EC_FAN_RESPECTIVE] == 0); /* unrelated changes retained */
-    reset(); fail_write = 4; fail_restore = 5;
+    reset(); fail_write = 2; fail_restore = 3;
     assert(light(&l) == -EUCLEAN && device.daily_blocked);
     int saved_writes = writes; assert(light(&l) == -EUCLEAN && writes == saved_writes);
-    reset(); fail_write = 4; alien = 1;
+    reset(); fail_write = 2; alien = 1;
     assert(light(&l) == -EUCLEAN && device.daily_blocked && ec[EC_LOGO_GREEN] == 9);
     puts("PASS: daily gates, stale-state exclusion, persistence, masks and failure restoration");
     power_tests();

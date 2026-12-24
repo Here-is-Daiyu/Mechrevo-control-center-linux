@@ -69,6 +69,8 @@ class InlineDailySwitch:
             self.updating = False
         self.toggle.set_sensitive(known and ready and not pending and not c.closed and not uncertain)
         text = "开启" if value is True else "关闭" if value is False else "状态暂不可读"
+        if op == "shutdown-usb" and known:
+            text = f"设置已{text} · 关机后实际供电还取决于固件条件"
         detail = c.operation_results.get(op)
         if pending and c.submitted_operation == op:
             text += " · 正在处理"

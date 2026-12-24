@@ -118,8 +118,8 @@ class DailyTasks:
         """
         return self._submit(sender, uuid.uuid4().hex, "logo", '{"state":"off"}', authorizer)
 
-    def submit_unlock_logo_restore(self, sender, raw, authorizer):
-        """Internal observer only; target is derived from its verified off receipt."""
+    def submit_policy_logo(self, sender, raw, authorizer):
+        """Broker-only restore from a lock receipt or verified live configuration."""
         return self._submit(sender, uuid.uuid4().hex, "logo", raw, authorizer)
 
     def _submit(self, sender, request_id, operation, raw, authorizer=None):
@@ -136,12 +136,14 @@ class DailyTasks:
                 raise TaskError("busy", "另一设置正在处理，不排队执行")
             # Only this caller's explicit next Start retires its old receipts.
             # Other clients cannot evict an unqueried result after a lost reply.
+            # The broker's lock and supply policies share one unique bus name.
+            # Keep each observer's result until that observer submits again.
+            origin = getattr(authorizer, "origin", "session-lock") if authorizer is not None else None
             for old, record in list(self.records.items()):
-                if record["sender"] == sender:
+                if record["sender"] == sender and record.get("origin") == origin:
                     del self.records[old]
-            if authorizer is not None:
-                # Internal lock events have no client recovering a lost reply.
-                self.requests = {key: value for key, value in self.requests.items() if key[0] != sender}
+                    if authorizer is not None:
+                        self.requests.pop((sender, record["request_id"]), None)
             identifier = uuid.uuid4().hex
             self.records[identifier] = dict(
                 operation_id=identifier, request_id=request_id, sender=sender, uid=None,
@@ -149,7 +151,7 @@ class DailyTasks:
                 committed=False, target_confirmed=False, apply_attempted=False, recovery_unconfirmed=False,
                 operation_succeeded=False, error=None, outcome=None)
             if authorizer is not None:
-                self.records[identifier]["origin"] = getattr(authorizer, "origin", "session-lock")
+                self.records[identifier]["origin"] = origin
             self.requests[(sender, request_id)] = identifier
             self.active, self.cancel_event = identifier, threading.Event()
             try:

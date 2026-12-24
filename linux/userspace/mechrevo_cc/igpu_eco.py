@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import struct
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +74,30 @@ def _slot_functions(gpu: Path) -> list[dict[str, str | None]]:
     return [_pci_function(device) for device in sorted(gpu.parent.glob(f"{slot}.*"))]
 
 
+@lru_cache(maxsize=1)
+def _rtd3_table(path: Path) -> str:
+    """Identify the running notification pattern once per boot of the broker."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return "unavailable"
+    if (len(data) < 36 or data[:4] != b"DSDT" or len(data) != int.from_bytes(data[4:8], "little")
+            or sum(data) % 256):
+        return "unknown"
+    if hashlib.sha256(data).hexdigest() == "51ece4bc391c6ba594dca6f3a2818bc19e026639e17a4dd50fa5b35cc69016f7":
+        return "legacy-override"
+    q9e = b"\x14\x1c_Q9E\x00\x70\x0a\x9eDBG8\x86^^^.GPP0PEGP\x0a\xc0"
+    platform = b"\x86NPCF\x0a\xc0"
+    pegp = b"\x86^^/\x03PCI0GPP0PEGP\x0a\xc5"
+    revision = int.from_bytes(data[24:28], "little")
+    if data[10:24] == b"ALASKAA M I \x00\x00" and data.count(q9e) == 1:
+        if revision == 0x01072009 and data.count(platform + pegp) == 3:
+            return "mro57-c5"
+        if revision == 0x01072013 and pegp not in data and data.count(platform + b"\xa3" * len(pegp)) == 3:
+            return "mro57-filtered"
+    return "unknown"
+
+
 def nvidia_runtime_pm_status(sys_root: Path = Path("/sys")) -> dict[str, Any]:
     """Read the PCI core's cached status without opening any GPU device."""
     gpus = []
@@ -87,7 +113,8 @@ def nvidia_runtime_pm_status(sys_root: Path = Path("/sys")) -> dict[str, Any]:
             state = "unconfirmed"
         gpus.append({"pci_address": gpu.name, "state": state, "functions": functions,
                      "auto": bool(functions) and all(f["runtime_control"] == "auto" for f in functions)})
-    return {"source": "linux-pci-runtime-pm", "available": bool(gpus), "gpus": gpus}
+    return {"source": "linux-pci-runtime-pm", "available": bool(gpus), "gpus": gpus,
+            "dsdt": _rtd3_table(sys_root / "firmware/acpi/tables/DSDT")}
 
 
 def _gpu_drm_state(gpu: Path, sys_root: Path) -> tuple[list[str], list[dict[str, str]]]:

@@ -388,6 +388,46 @@ def _radio_value(payload: Mapping[str, Any], radio_type: str) -> tuple[str, bool
     return f"{names}; {state}", active
 
 
+def _runtime_pm_text(standard: Mapping[str, Any]) -> str:
+    runtime = _mapping(standard.get("nvidia_runtime_pm"))
+    gpus = runtime.get("gpus")
+    if not isinstance(gpus, list) or len(gpus) != 1:
+        return "尚无单张 NVIDIA 独显的 PCI 状态"
+    gpu = _mapping(gpus[0])
+    state = gpu.get("state")
+    parts = [{"d3cold": "独显已休眠（D3cold）", "active": "独显已唤醒（D0）"}.get(
+        state, "独显电源状态待确认")]
+    address = gpu.get("pci_address")
+    cards = _mapping(standard.get("drm_topology")).get("cards")
+    if state != "d3cold" and address and isinstance(cards, list):
+        for card in cards:
+            if _mapping(card).get("pci_address") != address or not isinstance(card.get("connectors"), list):
+                continue
+            for connector in card["connectors"]:
+                if _mapping(connector).get("status") == "connected":
+                    name = _text(connector.get("name"))
+                    parts.append("内屏连接在独显上" if "-eDP-" in name else f"独显已连接 {name}")
+    functions = gpu.get("functions")
+    for item in functions if isinstance(functions, list) else ():
+        fn = _mapping(item)
+        primary = fn.get("pci_address") == address
+        label = "独显" if primary else ("同槽音频" if str(fn.get("class")).startswith("0x0403")
+                                       else _text(fn.get("pci_address"), "同槽设备"))
+        if fn.get("runtime_control") == "on":
+            parts.append(f"{label}禁用了自动休眠")
+        elif not primary and fn.get("runtime_status") == "active":
+            parts.append(f"{label}仍活跃")
+        elapsed = str(fn.get("runtime_suspended_ms"))
+        if primary and elapsed.isdecimal():
+            parts.append(f"独显累计休眠 {int(elapsed) // 1000} 秒")
+    table = {"legacy-override": "已加载旧版 DSDT 覆盖",
+             "mro57-c5": "MRO57 保留三条独显 C5 通知",
+             "mro57-filtered": "MRO57 已过滤三条独显 C5 通知"}.get(runtime.get("dsdt"))
+    if table:
+        parts.append(table)
+    return " · ".join(parts)
+
+
 def _current_value(payload: Mapping[str, Any], feature_key: str) -> tuple[str, bool | None]:
     backend = _mapping(payload.get("backend"))
     snapshot = _mapping(backend.get("snapshot"))
@@ -442,10 +482,12 @@ def _current_value(payload: Mapping[str, Any], feature_key: str) -> tuple[str, b
             f"TCC {_bool_text(snapshot.get('cpu_tcc_enabled'), 'enabled', 'disabled')} / {_text(snapshot.get('cpu_tcc_c'))} C",
         ]), None
     if feature_key == "custom_gpu_ctgp_dynamic_boost":
-        return _compact([
-            f"cTGP {_bool_text(snapshot.get('gpu_ctgp_control_enabled'), 'enabled', 'disabled')} / {_text(snapshot.get('gpu_ctgp_target_w'))} W",
-            f"Dynamic Boost {_bool_text(snapshot.get('gpu_dynamic_boost_enabled'), 'on', 'off')} / {_text(snapshot.get('gpu_dynamic_boost_w'))} W",
-        ]), None
+        ctgp = _bool_text(snapshot.get("gpu_ctgp_control_enabled"),
+                          f"目标 {_text(snapshot.get('gpu_ctgp_target_w'), '未知')} W", "未接管")
+        boost = _bool_text(snapshot.get("gpu_dynamic_boost_enabled"),
+                           f"开启，最大增量 {_text(snapshot.get('gpu_dynamic_boost_w'), '未知')} W", "关闭")
+        db = _bool_text(snapshot.get("gpu_dynamic_boost_control_enabled"), boost, "未接管")
+        return f"cTGP {ctgp} · Dynamic Boost {db}", None
     if feature_key == "fan_boost":
         active = snapshot.get("fan_boost")
         active = bool(active) if isinstance(active, (bool, int)) else None
@@ -473,17 +515,7 @@ def _current_value(payload: Mapping[str, Any], feature_key: str) -> tuple[str, b
             ]
         return f"firmware {_text(mux.get('mode'))}; boot VGA {', '.join(boot) or 'Unavailable'}", None
     if feature_key == "nvidia_runtime_pm":
-        runtime = _mapping(standard.get("nvidia_runtime_pm"))
-        gpus = runtime.get("gpus")
-        if isinstance(gpus, list) and len(gpus) == 1:
-            gpu = _mapping(gpus[0])
-            if gpu.get("state") == "d3cold":
-                return "独显已休眠（D3cold）", None
-            if gpu.get("state") == "active":
-                return ("独显已唤醒（D0）；空闲时可自动休眠" if gpu.get("auto")
-                        else "独显已唤醒（D0）"), None
-            return "独显电源状态待确认", None
-        return "尚无单张 NVIDIA 独显的 PCI 状态", None
+        return _runtime_pm_text(standard), None
     if feature_key == "igpu_eco":
         eco = _mapping(backend.get("igpu_eco"))
         flag = {"on": "开", "off": "关"}.get(eco.get("dgpu_power_state"), "未知")
@@ -524,10 +556,9 @@ def _current_value(payload: Mapping[str, Any], feature_key: str) -> tuple[str, b
                         f"{_text(item.get('name'))} {_text(item.get('capacity_percent'))}% "
                         f"({_text(item.get('status'))})"
                     )
-        return _compact([
-            f"OEM mode {_text(snapshot.get('battery_health_mode_name'))} ({_text(snapshot.get('battery_health_raw_hex'))})",
-            *live,
-        ]), None
+        mode = {"performance": "性能", "balanced": "平衡", "healthy": "健康"}.get(
+            snapshot.get("battery_health_mode_name"), "未知")
+        return " · ".join([f"原厂养护档 {mode}", *live]), None
     if feature_key == "deep_sleep":
         return "No authoritative read-back endpoint", None
     if feature_key == "shutdown_usb":
@@ -567,15 +598,15 @@ def _current_value(payload: Mapping[str, Any], feature_key: str) -> tuple[str, b
             f"error {_text(idle.get('last_error'), 'none')}",
         ]), active
     if feature_key.startswith("lid_logo_") or feature_key == "lid_logo":
-        enabled = snapshot.get("logo_effectively_on")
+        enabled = snapshot.get("logo_configured_on", snapshot.get("logo_effectively_on"))
         active = enabled if isinstance(enabled, bool) else None
         if feature_key == "lid_logo_brightness":
-            return f"{_text(snapshot.get('logo_brightness'))}/4", active
+            return f"配置亮度 {_text(snapshot.get('logo_brightness'))}/4", active
         if feature_key == "lid_logo_speed":
             return "Firmware-paced; speed is not adjustable", None
         return _compact([
             f"{_text(snapshot.get('logo_effect_name'))}",
-            f"brightness {_text(snapshot.get('logo_brightness'))}/4",
+            f"配置亮度 {_text(snapshot.get('logo_brightness'))}/4",
             f"RGB {_text(snapshot.get('logo_rgb_raw'))}",
         ]), active
     if feature_key == "system_wifi_radio":

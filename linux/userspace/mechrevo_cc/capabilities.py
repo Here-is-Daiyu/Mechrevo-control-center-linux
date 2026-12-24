@@ -366,11 +366,11 @@ CAPABILITY_DEFINITIONS: dict[str, CapabilityDefinition] = {
         "validation-pending",
         "status-only",
         "machine-scoped EC enum read-back",
-        "0x7a6 bits 5:4 state decode is known; High/Middle transactions are incomplete",
-        "target one bounded Windows method-body capture if this feature is prioritized",
+        "MRO57 uses 0x7a6 bits 5:4, cycle count and age in the charging voltage calculation",
+        "keep voltage policy separate from the charge percentage limit and physical stop observation",
         _candidate(
-            "OEM transaction for the 0x7b9 comparison target",
-            "threshold ordering, commit sequence, effect, and rollback require evidence",
+            "0x7b9 charge percentage target",
+            "the automatic restart threshold with an unchanged limit remains unconfirmed",
         ),
     ),
     "deep_sleep": _definition(

@@ -21,8 +21,8 @@ class CustomEditor(Adw.PreferencesGroup):
             ("cpu", "CPU 功耗与温度", (("spl_w", "持续功耗（W）", 10, 145), ("sppt_w", "慢速 PPT（W）", 10, 145),
                                     ("fppt_w", "快速 PPT（W）", 10, 174), ("tcc_enabled", "启用温度目标", 0, 1),
                                     ("tcc_c", "温度目标（°C）", 75, 98))),
-            ("gpu", "GPU 功耗", (("ctgp_control_enabled", "启用 cTGP", 0, 1), ("ctgp_target_w", "cTGP（W）", 65, 115),
-                               ("dynamic_boost_enabled", "启用 Dynamic Boost", 0, 1), ("dynamic_boost_w", "动态功耗（W）", 5, 25)))):
+            ("gpu", "GPU 功耗", (("ctgp_control_enabled", "启用 cTGP", 0, 1), ("ctgp_target_w", "cTGP 目标（W）", 65, 115),
+                               ("dynamic_boost_enabled", "启用 Dynamic Boost", 0, 1), ("dynamic_boost_w", "最大增量（W）", 5, 25)))):
             exp = Adw.ExpanderRow(title=name)
             for key, title, lo, hi in items:
                 row = Adw.SwitchRow(title=title) if hi == 1 else Adw.SpinRow.new_with_range(lo, hi, 1)

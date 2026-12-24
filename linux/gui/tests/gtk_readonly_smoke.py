@@ -284,9 +284,11 @@ def main() -> int:
                         group = supply_page.SupplyGroup()
                         assert group.rows["battery"][1].get_selected() == 0
                         group.rows["battery"][1].set_selected(1)
+                        group.reapply_logo["battery"].set_active(True)
                         group.save(None)
                         saved = validate_supply(json.loads(apply.call_args.args[0][1]))
                         assert saved["ac"]["brightness"] == 100 and saved["battery"]["brightness"] == 0
+                        assert saved["battery"]["reapply_logo"] and not saved["ac"]["reapply_logo"]
                     select_diagnostics = next(row for row in window._navigation_rows
                                               if row.get_name() == "diagnostics")
                     window._sidebar.select_row(select_diagnostics)

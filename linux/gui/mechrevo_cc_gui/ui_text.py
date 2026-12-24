@@ -68,12 +68,12 @@ FEATURE_NOTES = {
     "fixed_oem_modes_ec": "日用控制组件提供本机三档切换",
     "custom_cpu_power": "参数回读已具备；功耗与温度效果仍待长期验收",
     "cpu_curve_optimizer": "性能调校页按需读取、应用和恢复，Linux 稳定性待验证",
-    "custom_gpu_ctgp_dynamic_boost": "参数回读已具备；实际功耗效果仍待验收",
+    "custom_gpu_ctgp_dynamic_boost": "显示 EC 设定值，实际功耗取决于驱动、供电和负载。",
     "fan_boost": "日用控制组件提供强冷开关；手动切换性能模式时退出强冷",
     "restore_default_fan": "本机默认表已冻结；当前只展示状态",
     "custom_fan_curve": "曲线合同已恢复；动态转速效果仍待验收",
     "mux": "混合输出与独显直连已验证双向重启切换；运行时断电另计",
-    "nvidia_runtime_pm": "混合输出下由 Linux 驱动自动管理",
+    "nvidia_runtime_pm": "混合输出下，关闭独显应用并断开独显外屏后观察。短暂唤醒属正常现象。",
     "igpu_eco": "只读固件状态；暂不提供强制关闭",
     "nvidia_clock_offsets": "本机驱动会在多个性能档回读同一核心偏移，暂不提供写入",
     "turbo_gpu_oc": "原厂开关只调整核心偏频，与高能／静音子模式独立",
@@ -82,7 +82,7 @@ FEATURE_NOTES = {
         "OEM ICC 已部署；当前按安全恢复策略使用原 EDID。"
         "Default 短时往返已通过，sRGB 仍受 MHC2 阻塞"
     ),
-    "battery_three_modes": "三档枚举可读，阈值关系与充电效果尚未闭环",
+    "battery_three_modes": "养护档、循环次数和电池月龄共同影响充电电压。固定电量上限单独设置。",
     "deep_sleep": "缺少固件端点、参数和恢复保护",
     "shutdown_usb": "底层位协议已接受日用；下方提供具名持续设置",
     "ac_recovery": "EC fallback 已接受日用；下方提供具名持续设置，BIOS 分支不适用",

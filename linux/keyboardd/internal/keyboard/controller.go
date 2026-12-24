@@ -155,6 +155,7 @@ type Controller struct {
 	recoveryReopen       bool
 	recoveryForce        bool
 	recoveryPowerUntil   time.Time
+	recoveryPowerStep    bool
 	recoveryLastProbe    time.Time
 	modeEffect           ModeEffectStatus
 	modeEffectSnapshot   *runtimeSnapshot
@@ -454,6 +455,7 @@ func (c *Controller) completeCommandLocked(
 	persistConfig bool,
 ) Status {
 	c.activeConfig = config
+	c.recoveryPowerStep = false
 	c.clearRecoveryLocked(false)
 	status.Recovery = c.recovery
 	if persistConfig {

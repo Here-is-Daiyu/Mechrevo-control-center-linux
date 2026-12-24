@@ -333,6 +333,48 @@ func TestExplicitOffDuringPowerSettlingRemainsOff(t *testing.T) {
 	}
 }
 
+func TestPowerStepRecoversOnceUnlessExplicitlyAdjusted(t *testing.T) {
+	for _, mode := range []string{"custom", "firmware"} {
+		h := &fakeHardware{connected: true}
+		c := recoveryController(t, func() (Hardware, error) { return h, nil })
+		if mode == "firmware" {
+			if _, err := c.SetFirmwareEffect(FirmwareParams{
+				Name: "wave", Speed: 4, Brightness: 84, Color: "blue", Direction: "left",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := c.SetBrightness(84); err != nil {
+			t.Fatal(err)
+		}
+		want := h.effect
+		c.ObservePowerTransition()
+		h.effect[2] = 40
+		if c.Status().Effect.Brightness != 40 || h.effect[2] != 40 {
+			t.Fatal("status changed or hid the observed EC step")
+		}
+		c.ObserveActivity("")
+		if h.effect != want || h.lastSave {
+			t.Fatalf("%s power recovery: %v", mode, h.effect)
+		}
+		h.effect[2] = 40
+		c.Status()
+		c.ObserveActivity("")
+		if h.effect[2] != 40 {
+			t.Fatal("repeated step was overridden")
+		}
+		c.ObservePowerTransition()
+		h.effect[2] = 0
+		c.Status()
+		if _, err := c.SetBrightness(40); err != nil {
+			t.Fatal(err)
+		}
+		c.ObserveActivity("")
+		if h.effect[2] != 40 {
+			t.Fatal("explicit adjustment lost")
+		}
+	}
+}
+
 func TestNonzeroHardwareBrightnessDuringPowerSettlingIsAdopted(t *testing.T) {
 	h := &fakeHardware{connected: true}
 	c := recoveryController(t, func() (Hardware, error) { return h, nil })
@@ -341,6 +383,24 @@ func TestNonzeroHardwareBrightnessDuringPowerSettlingIsAdopted(t *testing.T) {
 	c.ObserveActivity("")
 	if h.effect[2] != 12 || c.activeConfig.CustomRipple.Brightness != 12 {
 		t.Fatal("nonzero hardware brightness was replaced by power baseline")
+	}
+}
+
+func TestPowerStepBeforeIdlePreservesWakeTarget(t *testing.T) {
+	h := &fakeHardware{connected: true}
+	c := recoveryController(t, func() (Hardware, error) { return h, nil })
+	if _, err := c.SetBrightness(84); err != nil {
+		t.Fatal(err)
+	}
+	c.ObservePowerTransition()
+	h.effect[2] = 40
+	enterIdleNow(t, c)
+	if !c.Status().IdleTimer.Sleeping || h.effect[1] != 0xf0 || h.effect[2] != 40 {
+		t.Fatal("idle off marker must match the live EC step")
+	}
+	c.ObserveActivity("")
+	if h.effect[2] != 84 || c.recovery.Pending {
+		t.Fatal("idle lost the verified target")
 	}
 }
 
